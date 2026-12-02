@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- activated = transmitting, selected = partner talking. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:enterFadeDuration="120"
+    android:exitFadeDuration="120">
+    <item android:state_enabled="false">
+        <shape android:shape="oval">
+            <solid android:color="@color/talk_idle" />
+            <stroke android:width="2dp" android:color="@color/talk_idle_stroke" />
+        </shape>
+    </item>
+    <item android:state_activated="true">
+        <shape android:shape="oval">
+            <solid android:color="@color/talk_transmitting" />
+            <stroke android:width="4dp" android:color="@color/transmitting" />
+        </shape>
+    </item>
+    <item android:state_selected="true">
+        <shape android:shape="oval">
+            <solid android:color="@color/talk_listening" />
+            <stroke android:width="2dp" android:color="@color/accent" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="oval">
+            <solid android:color="@color/talk_ready_pressed" />
+            <stroke android:width="4dp" android:color="@color/accent" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/talk_ready" />
+            <stroke android:width="2dp" android:color="@color/accent" />
+        </shape>
+    </item>
+</selector>

@@ -73,7 +73,7 @@ Repeat these steps on each watch:
 3. Tap **Find with Wi-Fi Direct** on both watches.
 4. Wait for the other watch to appear under **Nearby watches**.
 5. Tap the other watch on one device. The watches should form a Wi-Fi Direct group and open the local audio socket.
-6. Wait for `CONNECTED`. Press and hold **HOLD TO TALK** to speak. Release to stop.
+6. When the link is up, the watch switches to the talk screen. Press and hold the round **Hold to talk** button to speak and release to stop. The button turns red while you transmit and blue while the other watch is talking.
 
 The app does not assume that Wi-Fi Direct is available just because the watch has Wi-Fi. If Android reports `P2P_UNSUPPORTED`, the app displays that Wi-Fi Direct is unavailable and you can try Bluetooth.
 
@@ -84,13 +84,13 @@ The app does not assume that Wi-Fi Direct is available just because the watch ha
 3. Tap **Find with Bluetooth**. Accept the system prompt to make each watch discoverable.
 4. Wait for the other watch to appear under **Nearby watches**.
 5. Tap the other watch on one device. The app opens a secure RFCOMM connection.
-6. Wait for `CONNECTED`, then hold the talk button to speak.
+6. When the talk screen appears, hold the talk button to speak.
 
 Bluetooth discoverability is temporary. The system may not offer watch-to-watch pairing or third-party RFCOMM on every Wear OS firmware. In that case, use Wi-Fi Direct if the watch supports it.
 
 ## Disconnect
 
-Tap **Disconnect** or use the action in the ongoing Watch Talkie notification. The app closes the socket and removes its Wi-Fi Direct group or Bluetooth listener.
+Tap **End** on the talk screen, **Stop radio** at the bottom of the discovery screen, or the action in the ongoing Watch Talkie notification. The app closes the socket and removes its Wi-Fi Direct group or Bluetooth listener.
 
 ## Known limitations and required device testing
 

@@ -1,0 +1,8 @@
+<resources>
+    <!-- Keep content inside the visible circle on round watches. -->
+    <dimen name="screen_padding_horizontal">22dp</dimen>
+    <dimen name="screen_padding_top">26dp</dimen>
+    <dimen name="screen_padding_bottom">40dp</dimen>
+    <!-- The talk status sits near the top edge, where the circle is narrowest. -->
+    <dimen name="talk_status_inset">16dp</dimen>
+</resources>

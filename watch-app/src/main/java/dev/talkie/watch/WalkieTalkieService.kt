@@ -18,6 +18,7 @@ class WalkieTalkieService : Service() {
     interface UiListener {
         fun onStatusChanged(status: String)
         fun onPeersChanged(peers: List<NearbyPeer>)
+        fun onConnectionChanged(connected: Boolean)
     }
 
     inner class LocalBinder : Binder() {
@@ -50,6 +51,7 @@ class WalkieTalkieService : Service() {
 
         override fun onConnectionChanged(connected: Boolean) {
             if (connected) acquireWakeLock() else releaseWakeLock()
+            uiListener?.onConnectionChanged(connected)
         }
     }
 
@@ -77,6 +79,7 @@ class WalkieTalkieService : Service() {
 
     fun setUiListener(listener: UiListener?) {
         uiListener = listener
+        listener?.onConnectionChanged(engine?.isConnected == true)
         listener?.onStatusChanged(engine?.currentStatus ?: WalkieTalkieEngine.STATUS_IDLE)
         listener?.onPeersChanged(engine?.discoveredPeers() ?: emptyList())
     }

@@ -54,8 +54,16 @@ internal class WalkieTalkieEngine(
     }
 
     companion object {
+        // Status messages the UI reacts to. Other statuses are informational only.
         const val STATUS_IDLE = "Not connected"
-        private const val STATUS_READY = "CONNECTED · hold to talk"
+        const val STATUS_WIFI_SEARCHING = "Searching for nearby watches…"
+        const val STATUS_BLUETOOTH_SCANNING = "Bluetooth scanning · waiting for nearby watches…"
+        const val STATUS_LINKED = "Nearby link established · pairing audio…"
+        const val STATUS_READY = "CONNECTED · hold to talk"
+        const val STATUS_REQUESTING = "Requesting channel…"
+        const val STATUS_TRANSMITTING = "TRANSMITTING · release to stop"
+        const val STATUS_LISTENING = "PARTNER TALKING · hold to talk"
+        const val STATUS_BUSY = "PARTNER TALKING · try again"
         private const val UNKNOWN_PEER_NAME = "Nearby watch"
 
         private const val TAG = "WatchTalkieEngine"
@@ -96,7 +104,10 @@ internal class WalkieTalkieEngine(
     var currentStatus: String = STATUS_IDLE
         private set
 
-    @Volatile private var isConnected = false
+    @Volatile
+    var isConnected: Boolean = false
+        private set
+
     @Volatile private var closing = false
     @Volatile private var remotePeerId: String? = null
     @Volatile private var activeTalkerId: String? = null
@@ -194,7 +205,7 @@ internal class WalkieTalkieEngine(
                 return
             }
             registerWifiReceiver()
-            setStatus("Searching for nearby watches…")
+            setStatus(STATUS_WIFI_SEARCHING)
             manager.discoverPeers(channel, wifiActionListener())
         } catch (_: SecurityException) {
             setStatus("Wi-Fi Direct permission denied")
@@ -254,7 +265,7 @@ internal class WalkieTalkieEngine(
             publishPeers()
             adapter.cancelDiscovery()
             val started = adapter.startDiscovery()
-            setStatus(if (started) "Bluetooth scanning · waiting for nearby watches…" else "Could not start Bluetooth scan")
+            setStatus(if (started) STATUS_BLUETOOTH_SCANNING else "Could not start Bluetooth scan")
         } catch (_: SecurityException) {
             setStatus("Bluetooth permission denied")
         } catch (error: Exception) {
@@ -302,7 +313,7 @@ internal class WalkieTalkieEngine(
                 if (wantsToTalk || activeTalkerId != null) return
                 wantsToTalk = true
                 sendControl("request")
-                setStatus("Requesting channel…")
+                setStatus(STATUS_REQUESTING)
             } else if (activeTalkerId == localDeviceId) {
                 activeTalkerId = null
                 stopCapture()
@@ -365,7 +376,7 @@ internal class WalkieTalkieEngine(
             quietly { bluetoothAdapter?.cancelDiscovery() }
         }
         listener.onConnectionChanged(true)
-        setStatus("Nearby link established · pairing audio…")
+        setStatus(STATUS_LINKED)
         lastReceivedAt = System.currentTimeMillis()
         startHeartbeat()
         sendControl("hello", mapOf("id" to localDeviceId, "name" to localDeviceName))
@@ -419,7 +430,7 @@ internal class WalkieTalkieEngine(
             "busy" -> synchronized(stateLock) {
                 if (wantsToTalk) {
                     wantsToTalk = false
-                    setStatus("PARTNER TALKING · try again")
+                    setStatus(STATUS_BUSY)
                 }
             }
             "release" -> synchronized(stateLock) {
@@ -440,7 +451,7 @@ internal class WalkieTalkieEngine(
                 wantsToTalk = false
                 activeTalkerId = localDeviceId
                 if (startCapture()) {
-                    setStatus("TRANSMITTING · release to stop")
+                    setStatus(STATUS_TRANSMITTING)
                 } else {
                     activeTalkerId = null
                     sendControl("release")
@@ -472,7 +483,7 @@ internal class WalkieTalkieEngine(
             }
             activeTalkerId = peerId
             sendControl("grant")
-            setStatus("PARTNER TALKING · hold to talk")
+            setStatus(STATUS_LISTENING)
         }
     }
 

@@ -1,0 +1,24 @@
+<resources>
+    <color name="background">#07111F</color>
+    <color name="surface">#162436</color>
+    <color name="surface_raised">#26415B</color>
+    <color name="title">#F2F7FF</color>
+    <color name="text_primary">#EDF5FF</color>
+    <color name="text_secondary">#91A5BB</color>
+    <color name="text_muted">#748FAA</color>
+    <color name="text_faint">#597089</color>
+    <color name="accent">#45D6C5</color>
+    <color name="on_accent">#051622</color>
+    <color name="danger">#6E2D35</color>
+    <color name="error">#FF8C80</color>
+    <color name="transmitting">#FF8278</color>
+    <color name="ripple">#33FFFFFF</color>
+
+    <color name="talk_idle">#182A3B</color>
+    <color name="talk_idle_stroke">#38536A</color>
+    <color name="talk_idle_label">#90A3B7</color>
+    <color name="talk_ready">#15746F</color>
+    <color name="talk_ready_pressed">#0F5A56</color>
+    <color name="talk_listening">#2D4F86</color>
+    <color name="talk_transmitting">#CC4148</color>
+</resources>

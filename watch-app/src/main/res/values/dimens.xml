@@ -1,0 +1,9 @@
+<resources>
+    <dimen name="screen_padding_horizontal">12dp</dimen>
+    <dimen name="screen_padding_top">12dp</dimen>
+    <dimen name="screen_padding_bottom">16dp</dimen>
+    <dimen name="pill_height">48dp</dimen>
+    <dimen name="pill_radius">24dp</dimen>
+    <dimen name="talk_button_size">116dp</dimen>
+    <dimen name="talk_status_inset">0dp</dimen>
+</resources>

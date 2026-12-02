@@ -1,3 +1,30 @@
 <resources>
     <string name="app_name">Watch Talkie</string>
+    <string name="app_title">WATCH TALKIE</string>
+    <string name="app_tagline">Local push-to-talk · no internet</string>
+
+    <string name="status_choose_transport">Choose Wi-Fi Direct or Bluetooth</string>
+    <string name="find_wifi">Find with Wi-Fi Direct</string>
+    <string name="find_bluetooth">Find with Bluetooth</string>
+    <string name="nearby_header">NEARBY WATCHES</string>
+    <string name="no_peers">No watches found yet</string>
+    <string name="stop_radio">Stop radio</string>
+    <string name="footnote">Keep the app open on both watches while pairing. No router or phone needed.</string>
+    <string name="transport_wifi">Wi-Fi Direct</string>
+    <string name="transport_bluetooth">Bluetooth</string>
+
+    <string name="talk_button_description">Push to talk. Touch and hold to speak.</string>
+    <string name="talk_pairing">Pairing…</string>
+    <string name="talk_hold">Hold to talk</string>
+    <string name="talk_waiting">Waiting…</string>
+    <string name="talk_transmitting">Talking</string>
+    <string name="talk_listening">Listening</string>
+    <string name="disconnect">End</string>
+
+    <string name="error_service_stopped">Radio service stopped</string>
+    <string name="error_permissions">Permissions are required for nearby audio</string>
+    <string name="error_visibility_declined">Bluetooth visibility was not enabled</string>
+    <string name="error_start_radio">Could not start radio: %1$s</string>
+    <string name="error_visibility">Could not enable Bluetooth visibility: %1$s</string>
+    <string name="error_unknown">unknown error</string>
 </resources>
