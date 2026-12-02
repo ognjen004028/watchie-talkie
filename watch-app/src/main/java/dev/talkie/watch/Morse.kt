@@ -97,9 +97,14 @@ internal class MorseSettings(context: Context) {
 
 /**
  * Turns marks into letters. Free keying adapts to the sender's speed; button marks have fixed
- * lengths. A letter ends after a pause, and a longer pause adds a space.
+ * lengths. A letter ends after a pause, and a longer pause adds a space. [gapAllowanceMs] lengthens
+ * those pauses for marks that arrive over the link, where pauses look longer than they were.
  */
-internal class MorseDecoder(private val handler: Handler, private val onChanged: () -> Unit) {
+internal class MorseDecoder(
+    private val handler: Handler,
+    private val gapAllowanceMs: Long = 0,
+    private val onChanged: () -> Unit
+) {
     companion object {
         const val DOT_MS = 120L
         const val DASH_MS = 360L
@@ -195,8 +200,9 @@ internal class MorseDecoder(private val handler: Handler, private val onChanged:
             (unitMs * 4).toLong().coerceIn(MIN_LETTER_GAP_MS, MAX_LETTER_GAP_MS)
         }
         val wordGap = if (lastMarkFixed) FIXED_WORD_GAP_MS else (letterGap * WORD_GAP_FACTOR).toLong()
-        if (pattern.isNotEmpty()) handler.postDelayed(finishLetter, tailMs + letterGap)
-        handler.postDelayed(addWordGap, tailMs + wordGap)
+        val delay = tailMs + gapAllowanceMs
+        if (pattern.isNotEmpty()) handler.postDelayed(finishLetter, delay + letterGap)
+        handler.postDelayed(addWordGap, delay + wordGap)
     }
 
     private fun completeLetter() {
@@ -381,12 +387,18 @@ internal class MorseLink(
          * and a swipe that starts on the key sends nothing at all.
          */
         const val LIVE_DELAY_MS = 100L
+
+        /**
+         * A held mark reaches the other watch [LIVE_DELAY_MS] after the press, plus Bluetooth
+         * jitter, so pauses before it look longer there than they were.
+         */
+        const val RECEIVED_GAP_ALLOWANCE_MS = LIVE_DELAY_MS + 80
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private val output = MorseOutput(context)
     private val sent = MorseDecoder(handler) { publish() }
-    private val received = MorseDecoder(handler) { publish() }
+    private val received = MorseDecoder(handler, RECEIVED_GAP_ALLOWANCE_MS) { publish() }
 
     private var keyDownAt = 0L // elapsedRealtime; 0 while the key is up
     private var keyLive = false
