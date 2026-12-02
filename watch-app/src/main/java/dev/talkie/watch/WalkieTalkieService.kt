@@ -127,28 +127,19 @@ class WalkieTalkieService : Service() {
     val isRadioActive: Boolean
         get() = engine != null
 
-    fun startWifiDiscovery() = ensureEngine().startWifiDiscovery()
+    fun startDiscovery() = ensureEngine().startDiscovery()
 
-    fun startBluetoothDiscovery() = ensureEngine().startBluetoothDiscovery()
-
-    fun connectWifiPeer(address: String) {
-        engine?.connectWifiPeer(address)
-    }
-
-    fun connectBluetoothPeer(address: String) {
-        engine?.connectBluetoothPeer(address)
+    fun connect(address: String) {
+        engine?.connect(address)
     }
 
     fun setTalking(talking: Boolean) {
         engine?.setTalking(talking)
     }
 
-    /** Current playback volume, or null while no radio session exists. */
-    val playbackVolume: Int?
-        get() = engine?.playbackVolume
-
-    /** Changes the playback volume by [delta] steps; returns the new level, or null without a session. */
-    fun adjustVolume(delta: Int): Int? = engine?.let { it.setPlaybackVolume(it.playbackVolume + delta) }
+    /** The watch on the other end of the current link, or null while unlinked. */
+    val connectedPeer: NearbyPeer?
+        get() = engine?.connectedPeer
 
     // region Trusted watch and auto-connect
 
@@ -178,10 +169,7 @@ class WalkieTalkieService : Service() {
         lastAutoConnectAttempt = 0L
         // Status first, so an error from starting the radio stays visible.
         currentEngine.showStatus(getString(R.string.auto_connect_searching, trusted.name))
-        when (trusted.transport) {
-            NearbyTransport.WIFI_DIRECT -> currentEngine.startWifiDiscovery()
-            NearbyTransport.BLUETOOTH -> currentEngine.startBluetoothListening()
-        }
+        currentEngine.startListening()
         scheduleAutoConnectStep(jitter())
         notifyTrustedWatch()
     }
@@ -203,24 +191,10 @@ class WalkieTalkieService : Service() {
             currentEngine.showStatus(getString(R.string.auto_connect_paused, trusted.name))
             return
         }
+        // A known Bluetooth address can be dialed directly, no scan needed.
         if (!currentEngine.isConnecting) {
-            when (trusted.transport) {
-                NearbyTransport.WIFI_DIRECT -> {
-                    val match = currentEngine.discoveredPeers().firstOrNull(trusted::matches)
-                    if (match == null) {
-                        currentEngine.startWifiDiscovery()
-                    } else {
-                        if (match.id != trusted.id) trustedStore.save(TrustedWatch.from(match))
-                        lastAutoConnectAttempt = now
-                        currentEngine.connectWifiPeer(match.id)
-                    }
-                }
-                // A known Bluetooth address can be dialed directly, no scan needed.
-                NearbyTransport.BLUETOOTH -> {
-                    lastAutoConnectAttempt = now
-                    currentEngine.connectBluetoothPeer(trusted.id)
-                }
-            }
+            lastAutoConnectAttempt = now
+            currentEngine.connect(trusted.id)
         }
         scheduleAutoConnectStep(AUTO_CONNECT_RETRY_MS + jitter())
     }

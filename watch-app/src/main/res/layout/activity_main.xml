@@ -38,7 +38,7 @@
                 android:id="@+id/discovery_status"
                 style="@style/Talkie.Text.Status"
                 android:layout_marginTop="8dp"
-                android:text="@string/status_choose_transport" />
+                android:text="@string/status_idle" />
 
             <LinearLayout
                 android:id="@+id/trusted_card"
@@ -91,7 +91,7 @@
                         android:maxLines="1"
                         android:textColor="@color/accent"
                         android:textSize="10sp"
-                        tools:text="Tap to connect · Wi-Fi Direct" />
+                        tools:text="Tap to connect" />
                 </LinearLayout>
 
                 <ImageButton
@@ -107,16 +107,10 @@
             </LinearLayout>
 
             <Button
-                android:id="@+id/wifi_button"
+                android:id="@+id/find_button"
                 style="@style/Talkie.Pill.Primary"
                 android:layout_marginTop="8dp"
-                android:text="@string/find_wifi" />
-
-            <Button
-                android:id="@+id/bluetooth_button"
-                style="@style/Talkie.Pill.Secondary"
-                android:layout_marginTop="6dp"
-                android:text="@string/find_bluetooth" />
+                android:text="@string/find_watches" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -156,18 +150,44 @@
                 android:paddingBottom="6dp"
                 android:text="@string/no_peers" />
 
+            <Button
+                android:id="@+id/visible_button"
+                style="@style/Talkie.Pill.Secondary"
+                android:layout_marginTop="10dp"
+                android:text="@string/make_visible" />
+
             <TextView
                 style="@style/Talkie.Text.Caption"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:text="@string/footnote"
                 android:textSize="10sp" />
 
-            <Button
-                android:id="@+id/stop_button"
-                style="@style/Talkie.Pill.Ghost"
+            <LinearLayout
                 android:layout_width="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/stop_radio" />
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/settings_button"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_round_button"
+                    android:contentDescription="@string/settings"
+                    android:padding="10dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_settings"
+                    android:tint="@color/round_button_content" />
+
+                <Button
+                    android:id="@+id/stop_button"
+                    style="@style/Talkie.Pill.Ghost"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="6dp"
+                    android:text="@string/stop_radio" />
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 
@@ -262,13 +282,44 @@
                 android:tint="@color/round_button_content" />
         </LinearLayout>
 
-        <Button
-            android:id="@+id/disconnect_button"
-            style="@style/Talkie.Pill.Danger"
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:minWidth="80dp"
-            android:text="@string/disconnect" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/talk_trust"
+                android:layout_width="@dimen/talk_icon_button_size"
+                android:layout_height="@dimen/talk_icon_button_size"
+                android:background="@drawable/bg_round_button"
+                android:contentDescription="@string/trust_peer"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_star_border"
+                android:tint="@color/star_content" />
+
+            <Button
+                android:id="@+id/disconnect_button"
+                style="@style/Talkie.Pill.Danger"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/talk_icon_button_size"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:minWidth="64dp"
+                android:text="@string/disconnect" />
+
+            <ImageButton
+                android:id="@+id/talk_settings"
+                android:layout_width="@dimen/talk_icon_button_size"
+                android:layout_height="@dimen/talk_icon_button_size"
+                android:background="@drawable/bg_round_button"
+                android:contentDescription="@string/settings"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_settings"
+                android:tint="@color/round_button_content" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

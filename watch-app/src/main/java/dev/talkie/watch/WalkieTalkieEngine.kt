@@ -2,6 +2,7 @@ package dev.talkie.watch
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
@@ -11,7 +12,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
@@ -19,34 +19,22 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.net.wifi.WpsInfo
-import android.net.wifi.p2p.WifiP2pConfig
-import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.util.Log
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
-import kotlin.math.abs
-import kotlin.math.sign
-import kotlin.math.tanh
 
-/** Direct, local-only radio transport. Audio never leaves the connected peer socket. */
+/** Direct watch-to-watch link over Bluetooth RFCOMM. Audio never leaves the connected peer socket. */
 internal class WalkieTalkieEngine(
     context: Context,
     private val listener: Listener
@@ -63,25 +51,18 @@ internal class WalkieTalkieEngine(
     companion object {
         // Status messages the UI reacts to. Other statuses are informational only.
         const val STATUS_IDLE = "Not connected"
-        const val STATUS_WIFI_SEARCHING = "Searching for nearby watches…"
-        const val STATUS_BLUETOOTH_SCANNING = "Bluetooth scanning · waiting for nearby watches…"
+        const val STATUS_SCANNING = "Scanning for nearby watches…"
         const val STATUS_LINKED = "Nearby link established · pairing audio…"
         const val STATUS_READY = "CONNECTED · hold to talk"
         const val STATUS_REQUESTING = "Requesting channel…"
         const val STATUS_TRANSMITTING = "TRANSMITTING · release to stop"
         const val STATUS_LISTENING = "PARTNER TALKING · hold to talk"
         const val STATUS_BUSY = "PARTNER TALKING · try again"
-        private const val UNKNOWN_PEER_NAME = "Nearby watch"
+        private const val UNKNOWN_PEER_NAME = "Watch"
 
         private const val TAG = "WatchTalkieEngine"
         private const val SERVICE_NAME = "WatchTalkie"
         private val SERVICE_UUID: UUID = UUID.fromString("c6a2c7d0-6a77-4e48-9f26-3b7d61d50c91")
-
-        private const val WIFI_PORT = 45871
-        private const val WIFI_GROUP_OWNER_INTENT = 6
-        private const val WIFI_CONNECT_ATTEMPTS = 20
-        private const val WIFI_CONNECT_TIMEOUT_MS = 1_200
-        private const val WIFI_RETRY_DELAY_MS = 350L
 
         private const val SAMPLE_RATE = 16_000
         private const val FRAME_SAMPLES = 320 // 20 ms at 16 kHz
@@ -95,21 +76,14 @@ internal class WalkieTalkieEngine(
         private const val HEARTBEAT_TIMEOUT_MS = 20_000L
 
         private const val KEY_DEVICE_ID = "device_id"
-        private const val KEY_VOLUME = "playback_volume"
-
-        const val MAX_VOLUME = 10
-        private const val DEFAULT_VOLUME = 7
-        // Software gain per volume level. Above 1.0 the soft limiter keeps peaks from clipping harshly.
-        private val VOLUME_GAINS = floatArrayOf(0f, 0.15f, 0.3f, 0.5f, 0.7f, 1f, 1.3f, 1.7f, 2.1f, 2.6f, 3.2f)
-        private const val LIMITER_KNEE = 0.7f
     }
 
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val audioSettings = AudioSettings(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val localDeviceId = getOrCreateDeviceId()
-    private val localDeviceName = readDeviceName()
     private val peers = ConcurrentHashMap<String, NearbyPeer>()
     private val writeLock = Any()
     private val stateLock = Any()
@@ -122,6 +96,11 @@ internal class WalkieTalkieEngine(
     var isConnected: Boolean = false
         private set
 
+    /** The watch on the other end of the current link, or null while unlinked. */
+    @Volatile
+    var connectedPeer: NearbyPeer? = null
+        private set
+
     @Volatile private var closing = false
     @Volatile private var remotePeerId: String? = null
     @Volatile private var activeTalkerId: String? = null
@@ -131,8 +110,7 @@ internal class WalkieTalkieEngine(
 
     private var input: DataInputStream? = null
     private var output: DataOutputStream? = null
-    private var closeTransport: (() -> Unit)? = null
-    private var currentTransport: NearbyTransport? = null
+    private var socket: BluetoothSocket? = null
     private var heartbeatExecutor: ScheduledExecutorService? = null
 
     private var audioRecord: AudioRecord? = null
@@ -142,156 +120,48 @@ internal class WalkieTalkieEngine(
     private var audioModeChanged = false
     private var speakerRouted = false
 
-    /** In-app playback volume, 0..[MAX_VOLUME], kept across sessions. */
-    @Volatile
-    var playbackVolume: Int = preferences.getInt(KEY_VOLUME, DEFAULT_VOLUME).coerceIn(0, MAX_VOLUME)
-        private set
-
-    private val wifiManager = appContext.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
-    private var wifiChannel: WifiP2pManager.Channel? = null
-    private var wifiReceiverRegistered = false
-    private var wifiSocketSetupStarted = false
-    private var wifiServerSocket: ServerSocket? = null
-
     private val bluetoothAdapter: BluetoothAdapter? =
         (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-    private var bluetoothReceiverRegistered = false
-    private var bluetoothServerSocket: BluetoothServerSocket? = null
-    @Volatile private var bluetoothConnectInFlight = false
+    private var receiverRegistered = false
+    private var serverSocket: BluetoothServerSocket? = null
+    @Volatile private var connectInFlight = false
 
-    /** True while a link is being negotiated but is not usable yet. */
+    /** True while an outgoing link is being opened but is not usable yet. */
     val isConnecting: Boolean
-        get() = !isConnected && (wifiSocketSetupStarted || bluetoothConnectInFlight)
+        get() = !isConnected && connectInFlight
 
-    private val wifiReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
-                    val state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
-                    if (state != WifiP2pManager.WIFI_P2P_STATE_ENABLED) setStatus("Wi-Fi Direct is disabled on this watch")
-                }
-                WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> requestWifiPeers()
-                WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> requestWifiConnectionInfo()
-            }
-        }
-    }
-
-    private val bluetoothReceiver = object : BroadcastReceiver() {
+    private val discoveryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 BluetoothDevice.ACTION_FOUND -> {
-                    val device = getBluetoothDevice(intent) ?: return
-                    val address = try {
-                        device.address
-                    } catch (_: SecurityException) {
-                        return
-                    }
-                    val name = try {
-                        device.name?.takeIf(String::isNotBlank)
-                    } catch (_: SecurityException) {
-                        null
-                    }
-                    peers[address] = NearbyPeer(address, name ?: UNKNOWN_PEER_NAME, NearbyTransport.BLUETOOTH)
+                    val device = intent.parcelable<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                    // Scans also find phones, earbuds, TVs and the like; only list watches.
+                    val deviceClass = intent.parcelable<BluetoothClass>(BluetoothDevice.EXTRA_CLASS)
+                    if (!isWearable(deviceClass ?: device.safeClass())) return
+                    addPeer(device)
                     publishPeers()
                 }
-                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> setStatus("Bluetooth scan complete · select a watch")
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> if (!isConnected && currentStatus == STATUS_SCANNING) {
+                    setStatus(if (peers.isEmpty()) "No watches found · try Make visible" else "Scan complete · tap a watch")
+                }
             }
         }
     }
 
     // region Public API
 
-    fun startWifiDiscovery() {
-        if (!appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)) {
-            setStatus("Wi-Fi Direct is not supported by this watch firmware · try Bluetooth")
-            return
-        }
-        if (!hasWifiPermission()) {
-            setStatus("Allow Nearby devices permission to use Wi-Fi Direct")
-            return
-        }
-        val locationManager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        if (locationManager?.isLocationEnabled != true) {
-            setStatus("Turn on Location in watch settings for Wi-Fi Direct discovery")
-            return
-        }
-        val manager = wifiManager ?: run {
-            setStatus("Wi-Fi Direct is not available on this watch")
-            return
-        }
-
+    /** Lists paired watches, scans for others and accepts incoming links. */
+    fun startDiscovery() {
+        val adapter = readyAdapter() ?: return
         try {
-            val channel = wifiChannel
-                ?: manager.initialize(appContext, Looper.getMainLooper()) {
-                    wifiChannel = null
-                    setStatus("Wi-Fi Direct stopped · scan again")
-                }.also { wifiChannel = it }
-            if (channel == null) {
-                setStatus("Could not initialize Wi-Fi Direct")
-                return
-            }
-            registerWifiReceiver()
-            setStatus(STATUS_WIFI_SEARCHING)
-            manager.discoverPeers(channel, wifiActionListener())
-        } catch (_: SecurityException) {
-            setStatus("Wi-Fi Direct permission denied")
-        } catch (error: Exception) {
-            setStatus("Could not start Wi-Fi Direct: ${error.reason()}")
-        }
-    }
-
-    fun connectWifiPeer(address: String) {
-        val manager = wifiManager ?: run {
-            setStatus("Wi-Fi Direct is not available")
-            return
-        }
-        val channel = wifiChannel ?: run {
-            startWifiDiscovery()
-            setStatus("Wi-Fi Direct is starting · tap the watch again")
-            return
-        }
-        if (!hasWifiPermission()) {
-            setStatus("Allow Nearby devices permission to connect")
-            return
-        }
-        if (isConnected) return
-
-        try {
-            val config = WifiP2pConfig().apply {
-                deviceAddress = address
-                wps.setup = WpsInfo.PBC
-                groupOwnerIntent = WIFI_GROUP_OWNER_INTENT
-            }
-            setStatus("Connecting over Wi-Fi Direct…")
-            manager.connect(channel, config, wifiActionListener())
-        } catch (_: SecurityException) {
-            setStatus("Wi-Fi Direct permission denied")
-        } catch (error: Exception) {
-            setStatus("Could not connect over Wi-Fi Direct: ${error.reason()}")
-        }
-    }
-
-    fun startBluetoothDiscovery() {
-        val adapter = bluetoothAdapter ?: run {
-            setStatus("Bluetooth is not available on this watch")
-            return
-        }
-        if (!hasBluetoothPermissions()) {
-            setStatus("Allow Bluetooth nearby-device permissions")
-            return
-        }
-        try {
-            if (!adapter.isEnabled) {
-                setStatus("Turn on Bluetooth in watch settings")
-                return
-            }
-            registerBluetoothReceiver()
-            startBluetoothServer()
-            peers.values.removeIf { it.transport == NearbyTransport.BLUETOOTH }
+            registerReceiver()
+            startServer()
+            peers.clear()
+            addPairedWatches(adapter)
             publishPeers()
             adapter.cancelDiscovery()
             val started = adapter.startDiscovery()
-            setStatus(if (started) STATUS_BLUETOOTH_SCANNING else "Could not start Bluetooth scan")
+            setStatus(if (started) STATUS_SCANNING else "Could not start Bluetooth scan")
         } catch (_: SecurityException) {
             setStatus("Bluetooth permission denied")
         } catch (error: Exception) {
@@ -300,79 +170,66 @@ internal class WalkieTalkieEngine(
     }
 
     /**
-     * Accepts incoming Bluetooth links without scanning or asking to be discoverable. Enough for
-     * a watch that already knows this one's address, as auto-connect does.
+     * Accepts incoming links and lists paired watches, without scanning. Enough for a watch that
+     * already knows this one's address, as auto-connect does.
      */
-    fun startBluetoothListening() {
-        val adapter = bluetoothAdapter ?: run {
-            setStatus("Bluetooth is not available on this watch")
-            return
-        }
-        if (!hasBluetoothPermissions()) {
-            setStatus("Allow Bluetooth nearby-device permissions")
-            return
-        }
+    fun startListening() {
+        val adapter = readyAdapter() ?: return
         try {
-            if (!adapter.isEnabled) {
-                setStatus("Turn on Bluetooth in watch settings")
-                return
-            }
-            startBluetoothServer()
+            startServer()
+            addPairedWatches(adapter)
+            publishPeers()
         } catch (_: SecurityException) {
             setStatus("Bluetooth permission denied")
         }
     }
 
-    fun connectBluetoothPeer(address: String) {
+    fun connect(address: String) {
         val adapter = bluetoothAdapter ?: return
         if (!hasBluetoothPermissions()) {
             setStatus("Allow Bluetooth nearby-device permissions")
             return
         }
-        if (isConnected) return
+        if (isConnected || connectInFlight) return
         try {
             adapter.cancelDiscovery()
-            closeBluetoothServer()
-            setStatus("Connecting over Bluetooth…")
+            closeServer()
+            setStatus("Connecting…")
             val device = adapter.getRemoteDevice(address)
-            bluetoothConnectInFlight = true
-            thread(name = "WatchTalkie-BluetoothConnect", isDaemon = true) {
-                var socket: BluetoothSocket? = null
+            connectInFlight = true
+            thread(name = "WatchTalkie-Connect", isDaemon = true) {
+                var candidate: BluetoothSocket? = null
                 try {
-                    socket = device.createRfcommSocketToServiceRecord(SERVICE_UUID)
-                    socket.connect()
-                    attachTransport(socket.inputStream, socket.outputStream, NearbyTransport.BLUETOOTH) { socket.close() }
+                    candidate = device.createRfcommSocketToServiceRecord(SERVICE_UUID)
+                    candidate.connect()
+                    attachTransport(candidate)
                 } catch (error: Exception) {
-                    quietly { socket?.close() }
+                    quietly { candidate?.close() }
                     if (!closing && !isConnected) {
-                        setStatus("Bluetooth connection failed: ${error.reason("try again")}")
+                        // Bluetooth reports an unreachable peer as a cryptic socket read failure.
+                        Log.i(TAG, "Outgoing connection failed", error)
+                        val name = peers[address]?.name ?: "the other watch"
+                        setStatus("Could not reach $name · is Watch Talkie open on it?")
                         // Listen again so the other watch can still reach this one.
-                        startBluetoothServer()
+                        startServer()
                     }
                 } finally {
-                    bluetoothConnectInFlight = false
+                    connectInFlight = false
                 }
             }
         } catch (_: SecurityException) {
             setStatus("Bluetooth permission denied")
         } catch (error: Exception) {
-            setStatus("Could not connect over Bluetooth: ${error.reason()}")
+            setStatus("Could not connect: ${error.reason()}")
         }
     }
 
     /** Shows a status message from outside the engine, e.g. auto-connect progress. */
     fun showStatus(status: String) = setStatus(status)
 
+    /** Paired watches first, then the rest, each by name. */
     fun discoveredPeers(): List<NearbyPeer> =
-        peers.values.sortedWith(compareBy<NearbyPeer> { it.name.lowercase() }.thenBy { it.transport.name })
-
-    /** Sets and remembers the playback volume; returns the level actually applied. */
-    fun setPlaybackVolume(level: Int): Int {
-        val clamped = level.coerceIn(0, MAX_VOLUME)
-        playbackVolume = clamped
-        preferences.edit().putInt(KEY_VOLUME, clamped).apply()
-        return clamped
-    }
+        peers.values.sortedWith(compareBy<NearbyPeer> { !it.paired }.thenBy { it.name.lowercase() })
 
     fun setTalking(talking: Boolean) {
         synchronized(stateLock) {
@@ -398,7 +255,6 @@ internal class WalkieTalkieEngine(
     fun disconnect() {
         if (closing) return
         endSession(STATUS_IDLE) {
-            closeWifiResources()
             closeBluetoothResources()
             audioTrack?.release()
             audioTrack = null
@@ -411,21 +267,16 @@ internal class WalkieTalkieEngine(
 
     // region Session and protocol
 
-    private fun attachTransport(
-        inputStream: InputStream,
-        outputStream: OutputStream,
-        transport: NearbyTransport,
-        closeAction: () -> Unit
-    ) {
+    private fun attachTransport(link: BluetoothSocket) {
         synchronized(stateLock) {
             if (closing || isConnected) {
-                quietly(closeAction)
+                quietly { link.close() }
                 return
             }
-            input = DataInputStream(inputStream)
-            output = DataOutputStream(outputStream)
-            closeTransport = closeAction
-            currentTransport = transport
+            input = DataInputStream(link.inputStream)
+            output = DataOutputStream(link.outputStream)
+            socket = link
+            connectedPeer = peerFor(link.remoteDevice)
             isConnected = true
             remotePeerId = null
             activeTalkerId = null
@@ -433,15 +284,12 @@ internal class WalkieTalkieEngine(
         }
 
         enterCommunicationAudio()
-
-        if (transport == NearbyTransport.BLUETOOTH) {
-            quietly { bluetoothAdapter?.cancelDiscovery() }
-        }
+        quietly { bluetoothAdapter?.cancelDiscovery() }
         listener.onConnectionChanged(true)
         setStatus(STATUS_LINKED)
         lastReceivedAt = System.currentTimeMillis()
         startHeartbeat()
-        sendControl("hello", mapOf("id" to localDeviceId, "name" to localDeviceName))
+        sendControl("hello", mapOf("id" to localDeviceId, "name" to readDeviceName()))
 
         thread(name = "WatchTalkie-Reader", isDaemon = true) { readFrames() }
     }
@@ -465,7 +313,7 @@ internal class WalkieTalkieEngine(
         } catch (error: Exception) {
             if (!closing && isConnected) {
                 Log.i(TAG, "Peer connection ended", error)
-                handleTransportLost("Peer disconnected")
+                handleTransportLost("Other watch disconnected")
             }
         }
     }
@@ -474,18 +322,19 @@ internal class WalkieTalkieEngine(
         val message = try {
             JSONObject(payload.toString(Charsets.UTF_8))
         } catch (_: Exception) {
-            handleTransportLost("Invalid message from nearby watch")
+            handleTransportLost("Invalid message from the other watch")
             return
         }
         when (message.optString("type")) {
             "hello" -> {
                 val peerId = message.optString("id").takeIf(String::isNotBlank) ?: run {
-                    handleTransportLost("Nearby watch sent an invalid identity")
+                    handleTransportLost("The other watch sent an invalid identity")
                     return
                 }
                 remotePeerId = peerId
-                val name = message.optString("name").takeIf(String::isNotBlank) ?: UNKNOWN_PEER_NAME
-                setStatus("CONNECTED · $name · hold to talk")
+                val name = message.optString("name").takeIf(String::isNotBlank)
+                if (name != null) connectedPeer = connectedPeer?.copy(name = name)
+                setStatus("CONNECTED · ${name ?: connectedPeer?.name ?: UNKNOWN_PEER_NAME} · hold to talk")
             }
             "request" -> handleRemoteRequest()
             "grant" -> handleGrant()
@@ -554,7 +403,7 @@ internal class WalkieTalkieEngine(
         val peerId = remotePeerId ?: return
         if (activeTalkerId != peerId) return
         val samples = ImaAdpcm.decode(payload, FRAME_SAMPLES) ?: return
-        applyGain(samples, VOLUME_GAINS[playbackVolume])
+        AudioSettings.applyGain(samples, audioSettings.speakerGain)
         val track = ensureAudioTrack() ?: return
         try {
             track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
@@ -587,17 +436,11 @@ internal class WalkieTalkieEngine(
 
     private fun handleTransportLost(message: String) {
         if (closing || !isConnected) return
-        endSession(message) { lostTransport ->
-            when (lostTransport) {
-                NearbyTransport.WIFI_DIRECT -> closeWifiResources()
-                NearbyTransport.BLUETOOTH -> closeBluetoothServer()
-                null -> Unit
-            }
-        }
+        endSession(message) { closeServer() }
     }
 
-    /** Stops audio, closes the peer link, runs [releaseRadios] and reports [status]. */
-    private inline fun endSession(status: String, releaseRadios: (lostTransport: NearbyTransport?) -> Unit) {
+    /** Stops audio, closes the peer link, runs [releaseRadio] and reports [status]. */
+    private inline fun endSession(status: String, releaseRadio: () -> Unit) {
         closing = true
         synchronized(stateLock) {
             wantsToTalk = false
@@ -605,11 +448,11 @@ internal class WalkieTalkieEngine(
         }
         stopCapture()
         stopPlayback()
-        val lostTransport = currentTransport
         closeCurrentTransport()
         isConnected = false
         remotePeerId = null
-        releaseRadios(lostTransport)
+        connectedPeer = null
+        releaseRadio()
         restoreAudioMode()
         listener.onConnectionChanged(false)
         setStatus(status)
@@ -624,7 +467,7 @@ internal class WalkieTalkieEngine(
             executor.scheduleAtFixedRate({
                 if (!isConnected || closing) return@scheduleAtFixedRate
                 if (System.currentTimeMillis() - lastReceivedAt > HEARTBEAT_TIMEOUT_MS) {
-                    handleTransportLost("Nearby watch connection timed out")
+                    handleTransportLost("Connection to the other watch timed out")
                 } else {
                     sendControl("ping")
                 }
@@ -635,12 +478,11 @@ internal class WalkieTalkieEngine(
     private fun closeCurrentTransport() {
         heartbeatExecutor?.shutdownNow()
         heartbeatExecutor = null
-        val closeAction = closeTransport
-        closeTransport = null
-        currentTransport = null
+        val link = socket
+        socket = null
         input = null
         output = null
-        quietly { closeAction?.invoke() }
+        quietly { link?.close() }
     }
 
     // endregion
@@ -699,7 +541,10 @@ internal class WalkieTalkieEngine(
                     if (count <= 0) break
                     offset += count
                 }
-                if (offset == samples.size && capturing) sendFrame(FRAME_AUDIO, ImaAdpcm.encode(samples))
+                if (offset == samples.size && capturing) {
+                    AudioSettings.applyGain(samples, audioSettings.micGain)
+                    sendFrame(FRAME_AUDIO, ImaAdpcm.encode(samples))
+                }
             }
         } catch (error: Exception) {
             if (!closing) Log.w(TAG, "Microphone stream stopped", error)
@@ -764,21 +609,6 @@ internal class WalkieTalkieEngine(
         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
         .build()
 
-    /** Scales [samples] in place, softly compressing peaks above [LIMITER_KNEE] of full scale. */
-    private fun applyGain(samples: ShortArray, gain: Float) {
-        if (gain == 1f) return
-        for (i in samples.indices) {
-            val value = samples[i] * gain / 32768f
-            val magnitude = abs(value)
-            val limited = if (magnitude <= LIMITER_KNEE) {
-                magnitude
-            } else {
-                LIMITER_KNEE + (1f - LIMITER_KNEE) * tanh((magnitude - LIMITER_KNEE) / (1f - LIMITER_KNEE))
-            }
-            samples[i] = (sign(value) * limited * Short.MAX_VALUE).toInt().toShort()
-        }
-    }
-
     /**
      * Voice audio plays on the call stream, whose volume is separate from media volume and is
      * often low. Max it out for the session (the in-app volume scales from there) and make sure
@@ -831,237 +661,115 @@ internal class WalkieTalkieEngine(
 
     // endregion
 
-    // region Wi-Fi Direct
-
-    private fun wifiActionListener() = object : WifiP2pManager.ActionListener {
-        override fun onSuccess() = Unit
-        override fun onFailure(reason: Int) = setStatus(wifiFailureMessage(reason))
-    }
-
-    private fun registerWifiReceiver() {
-        if (wifiReceiverRegistered) return
-        wifiReceiverRegistered = registerSystemReceiver(
-            wifiReceiver,
-            "Could not monitor Wi-Fi Direct",
-            WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION,
-            WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION,
-            WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION
-        )
-    }
-
-    private fun requestWifiPeers() {
-        val manager = wifiManager ?: return
-        val channel = wifiChannel ?: return
-        if (!hasWifiPermission()) return
-        try {
-            manager.requestPeers(channel) { list ->
-                val visible = list.deviceList.filter { it.deviceAddress.isNotBlank() }
-                visible.forEach { device ->
-                    val name = device.deviceName?.takeIf(String::isNotBlank) ?: UNKNOWN_PEER_NAME
-                    peers[device.deviceAddress] = NearbyPeer(device.deviceAddress, name, NearbyTransport.WIFI_DIRECT)
-                }
-                val visibleIds = visible.map { it.deviceAddress }.toSet()
-                peers.entries.removeIf { it.value.transport == NearbyTransport.WIFI_DIRECT && it.key !in visibleIds }
-                publishPeers()
-            }
-        } catch (_: SecurityException) {
-            setStatus("Wi-Fi Direct permission denied")
-        }
-    }
-
-    private fun requestWifiConnectionInfo() {
-        val manager = wifiManager ?: return
-        val channel = wifiChannel ?: return
-        if (!hasWifiPermission() || wifiSocketSetupStarted) return
-        try {
-            manager.requestConnectionInfo(channel) { info ->
-                if (!info.groupFormed || wifiSocketSetupStarted || isConnected) return@requestConnectionInfo
-                wifiSocketSetupStarted = true
-                setStatus("Wi-Fi Direct connected · opening audio link…")
-                if (info.isGroupOwner) {
-                    startWifiServer()
-                    return@requestConnectionInfo
-                }
-                val address = info.groupOwnerAddress?.hostAddress
-                if (address.isNullOrBlank()) {
-                    wifiSocketSetupStarted = false
-                    setStatus("Could not find the Wi-Fi Direct host")
-                } else {
-                    connectWifiClient(address)
-                }
-            }
-        } catch (_: SecurityException) {
-            setStatus("Wi-Fi Direct permission denied")
-        }
-    }
-
-    private fun startWifiServer() {
-        thread(name = "WatchTalkie-WifiAccept", isDaemon = true) {
-            try {
-                val server = ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(WIFI_PORT), 1)
-                }
-                wifiServerSocket = server
-                val socket = server.accept()
-                socket.tcpNoDelay = true
-                attachTransport(socket.getInputStream(), socket.getOutputStream(), NearbyTransport.WIFI_DIRECT) { socket.close() }
-            } catch (error: Exception) {
-                if (!closing && !isConnected) {
-                    wifiSocketSetupStarted = false
-                    setStatus("Wi-Fi Direct link failed: ${error.reason("could not accept peer")}")
-                }
-            } finally {
-                quietly { wifiServerSocket?.close() }
-                wifiServerSocket = null
-            }
-        }
-    }
-
-    private fun connectWifiClient(host: String) {
-        thread(name = "WatchTalkie-WifiConnect", isDaemon = true) {
-            var connected: Socket? = null
-            var lastError: Exception? = null
-            for (attempt in 1..WIFI_CONNECT_ATTEMPTS) {
-                if (closing || isConnected) return@thread
-                val candidate = Socket()
-                try {
-                    candidate.tcpNoDelay = true
-                    candidate.connect(InetSocketAddress(host, WIFI_PORT), WIFI_CONNECT_TIMEOUT_MS)
-                    connected = candidate
-                    break
-                } catch (error: Exception) {
-                    lastError = error
-                    quietly { candidate.close() }
-                    if (attempt < WIFI_CONNECT_ATTEMPTS) Thread.sleep(WIFI_RETRY_DELAY_MS)
-                }
-            }
-            val socket = connected
-            if (socket != null) {
-                attachTransport(socket.getInputStream(), socket.getOutputStream(), NearbyTransport.WIFI_DIRECT) { socket.close() }
-            } else if (!closing && !isConnected) {
-                wifiSocketSetupStarted = false
-                setStatus("Wi-Fi Direct link failed: ${lastError?.message ?: "host did not respond"}")
-            }
-        }
-    }
-
-    private fun closeWifiResources() {
-        quietly {
-            val manager = wifiManager
-            val channel = wifiChannel
-            if (manager != null && channel != null && hasWifiPermission()) {
-                manager.stopPeerDiscovery(channel, null)
-                manager.removeGroup(channel, null)
-            }
-        }
-        quietly { wifiServerSocket?.close() }
-        wifiServerSocket = null
-        wifiSocketSetupStarted = false
-        if (wifiReceiverRegistered) {
-            quietly { appContext.unregisterReceiver(wifiReceiver) }
-            wifiReceiverRegistered = false
-        }
-        wifiChannel = null
-    }
-
-    private fun wifiFailureMessage(reason: Int): String = when (reason) {
-        WifiP2pManager.P2P_UNSUPPORTED -> "Wi-Fi Direct is not supported · try Bluetooth"
-        WifiP2pManager.BUSY -> "Wi-Fi Direct is busy · try again"
-        WifiP2pManager.ERROR -> "Wi-Fi Direct error · check Wi-Fi settings"
-        else -> "Wi-Fi Direct failed (code $reason)"
-    }
-
-    // endregion
-
     // region Bluetooth
 
-    private fun registerBluetoothReceiver() {
-        if (bluetoothReceiverRegistered) return
-        bluetoothReceiverRegistered = registerSystemReceiver(
-            bluetoothReceiver,
-            "Could not monitor Bluetooth",
-            BluetoothDevice.ACTION_FOUND,
-            BluetoothAdapter.ACTION_DISCOVERY_FINISHED
-        )
+    /** The adapter, once permissions are granted and Bluetooth is on; otherwise reports why not. */
+    private fun readyAdapter(): BluetoothAdapter? {
+        val adapter = bluetoothAdapter ?: run {
+            setStatus("Bluetooth is not available on this watch")
+            return null
+        }
+        if (!hasBluetoothPermissions()) {
+            setStatus("Allow Bluetooth nearby-device permissions")
+            return null
+        }
+        if (!adapter.isEnabled) {
+            setStatus("Turn on Bluetooth in watch settings")
+            return null
+        }
+        return adapter
     }
 
-    private fun startBluetoothServer() {
-        if (bluetoothServerSocket != null || !hasBluetoothPermissions()) return
+    private fun registerReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+        }
+        receiverRegistered = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(discoveryReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                appContext.registerReceiver(discoveryReceiver, filter)
+            }
+            true
+        } catch (error: Exception) {
+            setStatus("Could not monitor Bluetooth: ${error.reason()}")
+            false
+        }
+    }
+
+    /** Paired watches are reachable without a scan, so list them straight away. */
+    private fun addPairedWatches(adapter: BluetoothAdapter) {
+        adapter.bondedDevices.orEmpty()
+            .filter { isWearable(it.safeClass()) }
+            .forEach(::addPeer)
+    }
+
+    private fun addPeer(device: BluetoothDevice) {
+        val peer = peerFor(device) ?: return
+        peers[peer.id] = peer
+    }
+
+    private fun peerFor(device: BluetoothDevice): NearbyPeer? = try {
+        val name = device.name?.takeIf(String::isNotBlank) ?: "$UNKNOWN_PEER_NAME ${device.address.takeLast(5)}"
+        NearbyPeer(device.address, name, paired = device.bondState == BluetoothDevice.BOND_BONDED)
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun isWearable(deviceClass: BluetoothClass?): Boolean =
+        deviceClass?.majorDeviceClass == BluetoothClass.Device.Major.WEARABLE
+
+    private fun BluetoothDevice.safeClass(): BluetoothClass? = try {
+        bluetoothClass
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun startServer() {
+        if (serverSocket != null || !hasBluetoothPermissions()) return
         try {
             val server = bluetoothAdapter?.listenUsingRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID) ?: return
-            bluetoothServerSocket = server
-            thread(name = "WatchTalkie-BluetoothAccept", isDaemon = true) {
+            serverSocket = server
+            thread(name = "WatchTalkie-Accept", isDaemon = true) {
                 try {
-                    val socket = server.accept()
-                    attachTransport(socket.inputStream, socket.outputStream, NearbyTransport.BLUETOOTH) { socket.close() }
+                    attachTransport(server.accept())
                 } catch (error: Exception) {
                     if (!closing && !isConnected) Log.i(TAG, "Bluetooth accept ended", error)
                 } finally {
                     quietly { server.close() }
-                    if (bluetoothServerSocket === server) bluetoothServerSocket = null
+                    if (serverSocket === server) serverSocket = null
                 }
             }
         } catch (error: Exception) {
-            setStatus("Could not listen for Bluetooth peers: ${error.reason()}")
+            setStatus("Could not listen for other watches: ${error.reason()}")
         }
     }
 
-    private fun closeBluetoothServer() {
-        quietly { bluetoothServerSocket?.close() }
-        bluetoothServerSocket = null
+    private fun closeServer() {
+        quietly { serverSocket?.close() }
+        serverSocket = null
     }
 
     private fun closeBluetoothResources() {
         quietly { bluetoothAdapter?.cancelDiscovery() }
-        closeBluetoothServer()
-        if (bluetoothReceiverRegistered) {
-            quietly { appContext.unregisterReceiver(bluetoothReceiver) }
-            bluetoothReceiverRegistered = false
+        closeServer()
+        if (receiverRegistered) {
+            quietly { appContext.unregisterReceiver(discoveryReceiver) }
+            receiverRegistered = false
         }
-    }
-
-    private fun getBluetoothDevice(intent: Intent): BluetoothDevice? = try {
-        if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-        }
-    } catch (_: Exception) {
-        null
     }
 
     // endregion
 
     // region Helpers
 
-    /** Registers [receiver] for system broadcasts; reports [failureStatus] and returns false on error. */
-    private fun registerSystemReceiver(receiver: BroadcastReceiver, failureStatus: String, vararg actions: String): Boolean {
-        val filter = IntentFilter().apply { actions.forEach(::addAction) }
-        return try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                appContext.registerReceiver(receiver, filter)
-            }
-            true
-        } catch (error: Exception) {
-            setStatus("$failureStatus: ${error.reason()}")
-            false
-        }
+    private fun hasBluetoothPermissions(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
+        isGranted(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+    } else {
+        isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
     }
-
-    private fun hasWifiPermission(): Boolean = isGranted(
-        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-    )
-
-    private fun hasBluetoothPermissions(): Boolean =
-        Build.VERSION.SDK_INT < 31 || isGranted(
-            Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.BLUETOOTH_CONNECT,
-            Manifest.permission.BLUETOOTH_ADVERTISE
-        )
 
     private fun isGranted(vararg permissions: String): Boolean =
         permissions.all { appContext.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -1083,16 +791,28 @@ internal class WalkieTalkieEngine(
         }
     }
 
+    /** The Bluetooth name, which is what the other watch shows in its list. */
     private fun readDeviceName(): String {
-        val configured = try {
-            Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
-        } catch (_: Exception) {
+        val bluetoothName = try {
+            bluetoothAdapter?.name
+        } catch (_: SecurityException) {
             null
         }
-        return configured?.takeIf(String::isNotBlank) ?: Build.MODEL.ifBlank { "Galaxy Watch" }
+        return bluetoothName?.takeIf(String::isNotBlank) ?: Build.MODEL.ifBlank { "Galaxy Watch" }
     }
 
     // endregion
+}
+
+private inline fun <reified T : android.os.Parcelable> Intent.parcelable(key: String): T? = try {
+    if (Build.VERSION.SDK_INT >= 33) {
+        getParcelableExtra(key, T::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        getParcelableExtra(key)
+    }
+} catch (_: Exception) {
+    null
 }
 
 private fun Throwable.reason(fallback: String = "unknown error"): String = message ?: fallback

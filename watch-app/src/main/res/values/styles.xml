@@ -53,6 +53,53 @@
         <item name="android:textColor">@color/text_faint</item>
     </style>
 
+    <!-- Settings -->
+    <style name="Talkie.SettingCard">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/bg_setting_card</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center_horizontal</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+    </style>
+
+    <style name="Talkie.SettingRow">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+
+    <style name="Talkie.SettingStep">
+        <item name="android:layout_width">@dimen/volume_button_size</item>
+        <item name="android:layout_height">@dimen/volume_button_size</item>
+        <item name="android:background">@drawable/bg_round_button</item>
+        <item name="android:tint">@color/round_button_content</item>
+    </style>
+
+    <style name="Talkie.Text.SettingLabel">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="Talkie.Text.SettingValue">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:textSize">22sp</item>
+        <item name="android:textColor">@color/accent</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="Talkie.Text.SettingDetail">
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:textSize">10sp</item>
+        <item name="android:textColor">@color/text_muted</item>
+    </style>
+
     <!-- Buttons -->
     <style name="Talkie.Pill">
         <item name="android:layout_width">match_parent</item>

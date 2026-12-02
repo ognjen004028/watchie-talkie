@@ -3,22 +3,22 @@
     <string name="app_title">WATCH TALKIE</string>
     <string name="app_tagline">Local push-to-talk · no internet</string>
 
-    <string name="status_choose_transport">Choose Wi-Fi Direct or Bluetooth</string>
-    <string name="find_wifi">Find with Wi-Fi Direct</string>
-    <string name="find_bluetooth">Find with Bluetooth</string>
+    <string name="status_idle">Find watches to connect</string>
+    <string name="find_watches">Find watches</string>
+    <string name="make_visible">Make visible</string>
     <string name="nearby_header">NEARBY WATCHES</string>
     <string name="no_peers">No watches found yet</string>
+    <string name="peer_paired">Paired</string>
+    <string name="peer_unpaired">Not paired · tap to pair</string>
     <string name="stop_radio">Stop radio</string>
-    <string name="footnote">Keep the app open on both watches while pairing. No router or phone needed.</string>
-    <string name="trusted_detail_idle">Tap to connect · %1$s</string>
+    <string name="footnote">Paired watches show up right away. To pair a new watch, tap Make visible on it first.</string>
+    <string name="trusted_detail_idle">Tap to connect</string>
     <string name="trusted_detail_active">Connecting automatically…</string>
     <string name="trust_peer">Auto-connect to this watch</string>
     <string name="untrust_peer">Stop auto-connecting to this watch</string>
     <string name="forget_trusted">Forget trusted watch</string>
     <string name="auto_connect_searching">Looking for %1$s…</string>
     <string name="auto_connect_paused">Auto-connect paused · tap %1$s to retry</string>
-    <string name="transport_wifi">Wi-Fi Direct</string>
-    <string name="transport_bluetooth">Bluetooth</string>
 
     <string name="talk_button_description">Push to talk. Touch and hold to speak.</string>
     <string name="talk_pairing">Pairing…</string>
@@ -30,6 +30,16 @@
     <string name="talk_volume">Volume %1$d</string>
     <string name="volume_down">Volume down</string>
     <string name="volume_up">Volume up</string>
+
+    <string name="settings">Settings</string>
+    <string name="settings_title">SETTINGS</string>
+    <string name="settings_speaker">Speaker volume</string>
+    <string name="settings_mic">Mic gain</string>
+    <string name="settings_gain">%1$.1f× gain</string>
+    <string name="settings_muted">Muted</string>
+    <string name="settings_mic_down">Lower mic gain</string>
+    <string name="settings_mic_up">Raise mic gain</string>
+    <string name="settings_hint">Tap a setting, then turn the bezel to adjust it. Changes apply right away, even mid-call.</string>
 
     <string name="error_service_stopped">Radio service stopped</string>
     <string name="error_permissions">Permissions are required for nearby audio</string>

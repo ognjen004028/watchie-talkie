@@ -38,7 +38,7 @@
             android:layout_height="wrap_content"
             android:textColor="@color/accent"
             android:textSize="10sp"
-            tools:text="Wi-Fi Direct" />
+            tools:text="Paired" />
     </LinearLayout>
 
     <ImageButton

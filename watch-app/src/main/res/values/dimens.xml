@@ -4,7 +4,8 @@
     <dimen name="screen_padding_bottom">16dp</dimen>
     <dimen name="pill_height">48dp</dimen>
     <dimen name="pill_radius">24dp</dimen>
-    <dimen name="talk_button_size">104dp</dimen>
+    <dimen name="talk_button_size">96dp</dimen>
+    <dimen name="talk_icon_button_size">30dp</dimen>
     <dimen name="volume_button_size">34dp</dimen>
     <dimen name="talk_status_inset">6dp</dimen>
 </resources>
