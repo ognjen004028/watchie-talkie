@@ -10,6 +10,13 @@
     <string name="no_peers">No watches found yet</string>
     <string name="stop_radio">Stop radio</string>
     <string name="footnote">Keep the app open on both watches while pairing. No router or phone needed.</string>
+    <string name="trusted_detail_idle">Tap to connect · %1$s</string>
+    <string name="trusted_detail_active">Connecting automatically…</string>
+    <string name="trust_peer">Auto-connect to this watch</string>
+    <string name="untrust_peer">Stop auto-connecting to this watch</string>
+    <string name="forget_trusted">Forget trusted watch</string>
+    <string name="auto_connect_searching">Looking for %1$s…</string>
+    <string name="auto_connect_paused">Auto-connect paused · tap %1$s to retry</string>
     <string name="transport_wifi">Wi-Fi Direct</string>
     <string name="transport_bluetooth">Bluetooth</string>
 

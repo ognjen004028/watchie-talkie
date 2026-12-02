@@ -9,28 +9,46 @@
     android:focusable="true"
     android:gravity="center_vertical"
     android:minHeight="48dp"
-    android:orientation="vertical"
+    android:orientation="horizontal"
     android:paddingStart="16dp"
-    android:paddingTop="6dp"
-    android:paddingEnd="16dp"
-    android:paddingBottom="6dp">
+    android:paddingEnd="4dp">
 
-    <TextView
-        android:id="@+id/peer_name"
-        android:layout_width="match_parent"
+    <LinearLayout
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:fontFamily="sans-serif-medium"
-        android:maxLines="1"
-        android:textColor="@color/text_primary"
-        android:textSize="13sp"
-        tools:text="Galaxy Watch6" />
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
 
-    <TextView
-        android:id="@+id/peer_transport"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:textColor="@color/accent"
-        android:textSize="10sp"
-        tools:text="Wi-Fi Direct" />
+        <TextView
+            android:id="@+id/peer_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            tools:text="Galaxy Watch6" />
+
+        <TextView
+            android:id="@+id/peer_transport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/accent"
+            android:textSize="10sp"
+            tools:text="Wi-Fi Direct" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/peer_trust"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/bg_icon_ghost"
+        android:contentDescription="@string/trust_peer"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_star_border"
+        android:tint="@color/accent" />
 </LinearLayout>

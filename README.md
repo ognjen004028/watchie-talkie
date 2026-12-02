@@ -90,6 +90,17 @@ The app does not assume that Wi-Fi Direct is available just because the watch ha
 
 Bluetooth discoverability is temporary. The system may not offer watch-to-watch pairing or third-party RFCOMM on every Wear OS firmware. In that case, use Wi-Fi Direct if the watch supports it.
 
+## Auto-connect to a trusted watch
+
+Tap the ☆ next to a watch in the **Nearby watches** list to make it your trusted watch (one at a time). It then appears in a card at the top of the screen.
+
+- When the app opens, it starts looking for the trusted watch and connects without a tap, as long as the needed permissions are already granted. Tap the card to start it by hand, or ✕ to forget the watch.
+- If the link drops on its own, the app keeps trying to reconnect. Auto-connect gives up after two minutes to save battery; tap the card to try again.
+- Over Bluetooth the app dials the saved address directly, so neither watch has to be made discoverable again. The other watch only needs the app's radio running (for example, by trusting this watch too).
+- Wi-Fi Direct addresses can be re-randomized by the system, so a watch with the same name on the same transport also counts as the trusted one.
+
+When the other watch starts talking, your watch vibrates once, even with the screen off.
+
 ## Disconnect
 
 Tap **End** on the talk screen, **Stop radio** at the bottom of the discovery screen, or the action in the ongoing Watch Talkie notification. The app closes the socket and removes its Wi-Fi Direct group or Bluetooth listener.

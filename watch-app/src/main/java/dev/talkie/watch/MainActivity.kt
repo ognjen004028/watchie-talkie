@@ -18,6 +18,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -41,7 +42,7 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         private const val SCREEN_FADE_MS = 150L
     }
 
-    private enum class RadioAction { WIFI, BLUETOOTH, BLUETOOTH_SCAN }
+    private enum class RadioAction { WIFI, BLUETOOTH, BLUETOOTH_SCAN, AUTO_CONNECT }
 
     private enum class TalkState(val label: Int) {
         PAIRING(R.string.talk_pairing),
@@ -74,6 +75,9 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     private lateinit var talkVolume: TextView
     private lateinit var volumeDown: View
     private lateinit var volumeUp: View
+    private lateinit var trustedCard: View
+    private lateinit var trustedName: TextView
+    private lateinit var trustedDetail: TextView
 
     private var service: WalkieTalkieService? = null
     private var bound = false
@@ -83,12 +87,19 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     private var linked = false
     private var status = ""
     private var talkState = TalkState.PAIRING
+    private var peers: List<NearbyPeer> = emptyList()
+    private var trusted: TrustedWatch? = null
+    private var autoConnecting = false
+    /** Auto-connect starts by itself once per app launch, not on every screen wake. */
+    private var autoStartChecked = false
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val localBinder = binder as? WalkieTalkieService.LocalBinder ?: return
-            service = localBinder.service().also { it.setUiListener(this@MainActivity) }
+            val boundService = localBinder.service()
+            service = boundService
             bound = true
+            boundService.setUiListener(this@MainActivity)
             runPendingServiceAction()
         }
 
@@ -152,6 +163,9 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         talkVolume = findViewById(R.id.talk_volume)
         volumeDown = findViewById(R.id.volume_down)
         volumeUp = findViewById(R.id.volume_up)
+        trustedCard = findViewById(R.id.trusted_card)
+        trustedName = findViewById(R.id.trusted_name)
+        trustedDetail = findViewById(R.id.trusted_detail)
 
         findViewById<View>(R.id.wifi_button).setOnClickListener { runWithPermissions(RadioAction.WIFI) }
         findViewById<View>(R.id.bluetooth_button).setOnClickListener { runWithPermissions(RadioAction.BLUETOOTH) }
@@ -160,6 +174,8 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         talkButton.setOnTouchListener { view, event -> handleTalkTouch(view, event) }
         volumeDown.setOnClickListener { changeVolume(-1) }
         volumeUp.setOnClickListener { changeVolume(+1) }
+        trustedCard.setOnClickListener { runWithPermissions(RadioAction.AUTO_CONNECT) }
+        findViewById<View>(R.id.forget_trusted).setOnClickListener { service?.forgetTrustedWatch() }
     }
 
     private fun render() {
@@ -169,7 +185,19 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
 
         discoveryStatus.text = if (status == STATUS_IDLE) getString(R.string.status_choose_transport) else status
         discoveryStatus.setTextColor(getColor(if (isError) R.color.error else R.color.text_secondary))
-        scanProgress.visibility = if (status == STATUS_WIFI_SEARCHING || status == STATUS_BLUETOOTH_SCANNING) View.VISIBLE else View.GONE
+        val scanning = autoConnecting || status == STATUS_WIFI_SEARCHING || status == STATUS_BLUETOOTH_SCANNING
+        scanProgress.visibility = if (scanning) View.VISIBLE else View.GONE
+
+        val trustedWatch = trusted
+        trustedCard.visibility = if (trustedWatch == null) View.GONE else View.VISIBLE
+        if (trustedWatch != null) {
+            trustedName.text = trustedWatch.name
+            trustedDetail.text = if (autoConnecting) {
+                getString(R.string.trusted_detail_active)
+            } else {
+                getString(R.string.trusted_detail_idle, getString(transportLabel(trustedWatch.transport)))
+            }
+        }
 
         talkStatus.text = status
         talkStatus.setTextColor(
@@ -227,26 +255,34 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         return true
     }
 
-    private fun showPeers(peers: List<NearbyPeer>) {
+    private fun showPeers() {
         peerList.removeAllViews()
         emptyPeers.visibility = if (peers.isEmpty()) View.VISIBLE else View.GONE
         peers.forEach { peer ->
             val row = layoutInflater.inflate(R.layout.item_peer, peerList, false)
             row.findViewById<TextView>(R.id.peer_name).text = peer.name
-            row.findViewById<TextView>(R.id.peer_transport).setText(
-                when (peer.transport) {
-                    NearbyTransport.WIFI_DIRECT -> R.string.transport_wifi
-                    NearbyTransport.BLUETOOTH -> R.string.transport_bluetooth
-                }
-            )
+            row.findViewById<TextView>(R.id.peer_transport).setText(transportLabel(peer.transport))
             row.setOnClickListener {
                 when (peer.transport) {
                     NearbyTransport.WIFI_DIRECT -> service?.connectWifiPeer(peer.id)
                     NearbyTransport.BLUETOOTH -> service?.connectBluetoothPeer(peer.id)
                 }
             }
+            val isTrusted = trusted?.matches(peer) == true
+            row.findViewById<ImageButton>(R.id.peer_trust).apply {
+                setImageResource(if (isTrusted) R.drawable.ic_star else R.drawable.ic_star_border)
+                contentDescription = getString(if (isTrusted) R.string.untrust_peer else R.string.trust_peer)
+                setOnClickListener {
+                    if (isTrusted) service?.forgetTrustedWatch() else service?.trust(peer)
+                }
+            }
             peerList.addView(row)
         }
+    }
+
+    private fun transportLabel(transport: NearbyTransport): Int = when (transport) {
+        NearbyTransport.WIFI_DIRECT -> R.string.transport_wifi
+        NearbyTransport.BLUETOOTH -> R.string.transport_bluetooth
     }
 
     private fun handleTalkTouch(view: View, event: MotionEvent): Boolean {
@@ -287,8 +323,15 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
 
     private fun requiredPermissions(action: RadioAction): List<String> = buildList {
         add(Manifest.permission.RECORD_AUDIO)
-        when (action) {
-            RadioAction.WIFI -> add(
+        val radio = when (action) {
+            RadioAction.AUTO_CONNECT -> when (trusted?.transport) {
+                NearbyTransport.BLUETOOTH -> RadioAction.BLUETOOTH
+                else -> RadioAction.WIFI
+            }
+            else -> action
+        }
+        when (radio) {
+            RadioAction.WIFI, RadioAction.AUTO_CONNECT -> add(
                 if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
             )
             RadioAction.BLUETOOTH, RadioAction.BLUETOOTH_SCAN ->
@@ -326,7 +369,18 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
             RadioAction.WIFI -> currentService.startWifiDiscovery()
             RadioAction.BLUETOOTH -> requestBluetoothVisibility()
             RadioAction.BLUETOOTH_SCAN -> currentService.startBluetoothDiscovery()
+            RadioAction.AUTO_CONNECT -> currentService.startAutoConnect()
         }
+    }
+
+    /** On launch, connect to the trusted watch without a tap, if permissions are already granted. */
+    private fun maybeAutoStart() {
+        if (autoStartChecked) return
+        autoStartChecked = true
+        if (trusted == null || linked || service?.isRadioActive == true) return
+        val granted = requiredPermissions(RadioAction.AUTO_CONNECT)
+            .all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        if (granted) beginRadioAction(RadioAction.AUTO_CONNECT)
     }
 
     private fun bindRadioService() {
@@ -386,7 +440,20 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     }
 
     override fun onPeersChanged(peers: List<NearbyPeer>) {
-        runOnUiThread { showPeers(peers) }
+        runOnUiThread {
+            this.peers = peers
+            showPeers()
+        }
+    }
+
+    override fun onTrustedWatchChanged(trusted: TrustedWatch?, autoConnecting: Boolean) {
+        runOnUiThread {
+            this.trusted = trusted
+            this.autoConnecting = autoConnecting
+            showPeers()
+            render()
+            maybeAutoStart()
+        }
     }
 
     override fun onConnectionChanged(connected: Boolean) {

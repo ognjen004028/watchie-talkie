@@ -55,6 +55,9 @@ internal class WalkieTalkieEngine(
         fun onStatusChanged(status: String)
         fun onPeersChanged(peers: List<NearbyPeer>)
         fun onConnectionChanged(connected: Boolean)
+
+        /** The other watch was just granted the channel. Called on the main thread. */
+        fun onPartnerStartedTalking()
     }
 
     companion object {
@@ -91,7 +94,6 @@ internal class WalkieTalkieEngine(
         private const val HEARTBEAT_INTERVAL_SECONDS = 5L
         private const val HEARTBEAT_TIMEOUT_MS = 20_000L
 
-        private const val PREFS_NAME = "watch_talkie_local"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_VOLUME = "playback_volume"
 
@@ -155,6 +157,11 @@ internal class WalkieTalkieEngine(
         (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private var bluetoothReceiverRegistered = false
     private var bluetoothServerSocket: BluetoothServerSocket? = null
+    @Volatile private var bluetoothConnectInFlight = false
+
+    /** True while a link is being negotiated but is not usable yet. */
+    val isConnecting: Boolean
+        get() = !isConnected && (wifiSocketSetupStarted || bluetoothConnectInFlight)
 
     private val wifiReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -292,6 +299,30 @@ internal class WalkieTalkieEngine(
         }
     }
 
+    /**
+     * Accepts incoming Bluetooth links without scanning or asking to be discoverable. Enough for
+     * a watch that already knows this one's address, as auto-connect does.
+     */
+    fun startBluetoothListening() {
+        val adapter = bluetoothAdapter ?: run {
+            setStatus("Bluetooth is not available on this watch")
+            return
+        }
+        if (!hasBluetoothPermissions()) {
+            setStatus("Allow Bluetooth nearby-device permissions")
+            return
+        }
+        try {
+            if (!adapter.isEnabled) {
+                setStatus("Turn on Bluetooth in watch settings")
+                return
+            }
+            startBluetoothServer()
+        } catch (_: SecurityException) {
+            setStatus("Bluetooth permission denied")
+        }
+    }
+
     fun connectBluetoothPeer(address: String) {
         val adapter = bluetoothAdapter ?: return
         if (!hasBluetoothPermissions()) {
@@ -304,6 +335,7 @@ internal class WalkieTalkieEngine(
             closeBluetoothServer()
             setStatus("Connecting over Bluetooth…")
             val device = adapter.getRemoteDevice(address)
+            bluetoothConnectInFlight = true
             thread(name = "WatchTalkie-BluetoothConnect", isDaemon = true) {
                 var socket: BluetoothSocket? = null
                 try {
@@ -312,7 +344,13 @@ internal class WalkieTalkieEngine(
                     attachTransport(socket.inputStream, socket.outputStream, NearbyTransport.BLUETOOTH) { socket.close() }
                 } catch (error: Exception) {
                     quietly { socket?.close() }
-                    if (!closing && !isConnected) setStatus("Bluetooth connection failed: ${error.reason("try again")}")
+                    if (!closing && !isConnected) {
+                        setStatus("Bluetooth connection failed: ${error.reason("try again")}")
+                        // Listen again so the other watch can still reach this one.
+                        startBluetoothServer()
+                    }
+                } finally {
+                    bluetoothConnectInFlight = false
                 }
             }
         } catch (_: SecurityException) {
@@ -321,6 +359,9 @@ internal class WalkieTalkieEngine(
             setStatus("Could not connect over Bluetooth: ${error.reason()}")
         }
     }
+
+    /** Shows a status message from outside the engine, e.g. auto-connect progress. */
+    fun showStatus(status: String) = setStatus(status)
 
     fun discoveredPeers(): List<NearbyPeer> =
         peers.values.sortedWith(compareBy<NearbyPeer> { it.name.lowercase() }.thenBy { it.transport.name })
@@ -505,6 +546,7 @@ internal class WalkieTalkieEngine(
             activeTalkerId = peerId
             sendControl("grant")
             setStatus(STATUS_LISTENING)
+            mainHandler.post { listener.onPartnerStartedTalking() }
         }
     }
 
