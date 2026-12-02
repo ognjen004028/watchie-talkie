@@ -100,6 +100,13 @@ class WalkieTalkieService : Service() {
         engine?.setTalking(talking)
     }
 
+    /** Current playback volume, or null while no radio session exists. */
+    val playbackVolume: Int?
+        get() = engine?.playbackVolume
+
+    /** Changes the playback volume by [delta] steps; returns the new level, or null without a session. */
+    fun adjustVolume(delta: Int): Int? = engine?.let { it.setPlaybackVolume(it.playbackVolume + delta) }
+
     /** Ends the radio session and stops the foreground service. */
     fun disconnect() {
         val currentEngine = engine

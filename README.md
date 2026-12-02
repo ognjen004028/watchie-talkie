@@ -13,6 +13,8 @@ The app checks whether the watch firmware reports Wi-Fi Direct support. Android'
 
 Audio uses 16 kHz mono capture, IMA ADPCM compression, and 20 ms frames over the selected local socket. The protocol is half-duplex: a watch requests the talk channel, receives a grant, sends voice frames, and sends a release when the button is lifted. Simultaneous requests use a deterministic device-ID tie-breaker. Audio packets stay on the direct Wi-Fi Direct or Bluetooth connection.
 
+Received voice plays on Android's call stream, which has its own volume separate from media. During a session the app raises the call stream to its maximum (and restores it afterwards) and routes audio to the built-in speaker. Use the **−** and **+** buttons beside the talk button, or turn the bezel on a Galaxy Watch Classic, to set the in-app volume from 0 to 10. Levels above 5 add software gain with a soft limiter. On the discovery screen the bezel scrolls the list.
+
 Bluetooth uses secure RFCOMM sockets. Wi-Fi Direct relies on the link's Wi-Fi Direct security. There is no additional application-level end-to-end encryption layer. Do not use this prototype for sensitive conversations until the security and connection behavior have been reviewed on-device.
 
 ## Requirements

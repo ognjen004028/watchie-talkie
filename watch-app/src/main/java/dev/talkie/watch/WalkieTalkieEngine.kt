@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -41,6 +42,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.sign
+import kotlin.math.tanh
 
 /** Direct, local-only radio transport. Audio never leaves the connected peer socket. */
 internal class WalkieTalkieEngine(
@@ -89,9 +93,17 @@ internal class WalkieTalkieEngine(
 
         private const val PREFS_NAME = "watch_talkie_local"
         private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_VOLUME = "playback_volume"
+
+        const val MAX_VOLUME = 10
+        private const val DEFAULT_VOLUME = 7
+        // Software gain per volume level. Above 1.0 the soft limiter keeps peaks from clipping harshly.
+        private val VOLUME_GAINS = floatArrayOf(0f, 0.15f, 0.3f, 0.5f, 0.7f, 1f, 1.3f, 1.7f, 2.1f, 2.6f, 3.2f)
+        private const val LIMITER_KNEE = 0.7f
     }
 
     private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val localDeviceId = getOrCreateDeviceId()
@@ -124,7 +136,14 @@ internal class WalkieTalkieEngine(
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
     private var originalAudioMode = AudioManager.MODE_NORMAL
+    private var originalCallVolume = -1
     private var audioModeChanged = false
+    private var speakerRouted = false
+
+    /** In-app playback volume, 0..[MAX_VOLUME], kept across sessions. */
+    @Volatile
+    var playbackVolume: Int = preferences.getInt(KEY_VOLUME, DEFAULT_VOLUME).coerceIn(0, MAX_VOLUME)
+        private set
 
     private val wifiManager = appContext.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
     private var wifiChannel: WifiP2pManager.Channel? = null
@@ -306,6 +325,14 @@ internal class WalkieTalkieEngine(
     fun discoveredPeers(): List<NearbyPeer> =
         peers.values.sortedWith(compareBy<NearbyPeer> { it.name.lowercase() }.thenBy { it.transport.name })
 
+    /** Sets and remembers the playback volume; returns the level actually applied. */
+    fun setPlaybackVolume(level: Int): Int {
+        val clamped = level.coerceIn(0, MAX_VOLUME)
+        playbackVolume = clamped
+        preferences.edit().putInt(KEY_VOLUME, clamped).apply()
+        return clamped
+    }
+
     fun setTalking(talking: Boolean) {
         synchronized(stateLock) {
             if (!isConnected || closing) return
@@ -364,13 +391,7 @@ internal class WalkieTalkieEngine(
             wantsToTalk = false
         }
 
-        try {
-            originalAudioMode = audioManager.mode
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            audioModeChanged = true
-        } catch (error: Exception) {
-            Log.w(TAG, "Could not set communication audio mode", error)
-        }
+        enterCommunicationAudio()
 
         if (transport == NearbyTransport.BLUETOOTH) {
             quietly { bluetoothAdapter?.cancelDiscovery() }
@@ -491,6 +512,7 @@ internal class WalkieTalkieEngine(
         val peerId = remotePeerId ?: return
         if (activeTalkerId != peerId) return
         val samples = ImaAdpcm.decode(payload, FRAME_SAMPLES) ?: return
+        applyGain(samples, VOLUME_GAINS[playbackVolume])
         val track = ensureAudioTrack() ?: return
         try {
             track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
@@ -700,10 +722,68 @@ internal class WalkieTalkieEngine(
         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
         .build()
 
+    /** Scales [samples] in place, softly compressing peaks above [LIMITER_KNEE] of full scale. */
+    private fun applyGain(samples: ShortArray, gain: Float) {
+        if (gain == 1f) return
+        for (i in samples.indices) {
+            val value = samples[i] * gain / 32768f
+            val magnitude = abs(value)
+            val limited = if (magnitude <= LIMITER_KNEE) {
+                magnitude
+            } else {
+                LIMITER_KNEE + (1f - LIMITER_KNEE) * tanh((magnitude - LIMITER_KNEE) / (1f - LIMITER_KNEE))
+            }
+            samples[i] = (sign(value) * limited * Short.MAX_VALUE).toInt().toShort()
+        }
+    }
+
+    /**
+     * Voice audio plays on the call stream, whose volume is separate from media volume and is
+     * often low. Max it out for the session (the in-app volume scales from there) and make sure
+     * output goes to the speaker rather than an earpiece.
+     */
+    private fun enterCommunicationAudio() {
+        try {
+            originalAudioMode = audioManager.mode
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioModeChanged = true
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not set communication audio mode", error)
+        }
+        try {
+            originalCallVolume = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+            audioManager.setStreamVolume(
+                AudioManager.STREAM_VOICE_CALL,
+                audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL),
+                0
+            )
+        } catch (error: Exception) {
+            originalCallVolume = -1
+            Log.w(TAG, "Could not raise call volume", error)
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                val current = audioManager.communicationDevice
+                if (current == null || current.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                    val speaker = audioManager.availableCommunicationDevices
+                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    if (speaker != null) speakerRouted = audioManager.setCommunicationDevice(speaker)
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not route audio to the speaker", error)
+            }
+        }
+    }
+
     private fun restoreAudioMode() {
-        if (!audioModeChanged) return
         // The system may already have changed the audio route.
-        quietly { audioManager.mode = originalAudioMode }
+        if (speakerRouted && Build.VERSION.SDK_INT >= 31) quietly { audioManager.clearCommunicationDevice() }
+        speakerRouted = false
+        if (originalCallVolume >= 0) {
+            quietly { audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, originalCallVolume, 0) }
+            originalCallVolume = -1
+        }
+        if (audioModeChanged) quietly { audioManager.mode = originalAudioMode }
         audioModeChanged = false
     }
 
@@ -955,7 +1035,6 @@ internal class WalkieTalkieEngine(
     }
 
     private fun getOrCreateDeviceId(): String {
-        val preferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         preferences.getString(KEY_DEVICE_ID, null)?.takeIf(String::isNotBlank)?.let { return it }
         return UUID.randomUUID().toString().also {
             preferences.edit().putString(KEY_DEVICE_ID, it).apply()

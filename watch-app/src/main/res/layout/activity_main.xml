@@ -111,8 +111,8 @@
         android:layout_height="match_parent"
         android:gravity="center"
         android:orientation="vertical"
-        android:paddingStart="@dimen/screen_padding_horizontal"
-        android:paddingEnd="@dimen/screen_padding_horizontal"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
         android:visibility="gone"
         tools:visibility="visible">
 
@@ -124,46 +124,85 @@
             android:textSize="11sp"
             tools:text="CONNECTED · Galaxy Watch6 · hold to talk" />
 
+        <!-- The middle of a round screen is its widest part, so volume sits beside the button. -->
         <LinearLayout
-            android:id="@+id/talk_button"
-            android:layout_width="@dimen/talk_button_size"
-            android:layout_height="@dimen/talk_button_size"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_talk_button"
-            android:clickable="true"
-            android:contentDescription="@string/talk_button_description"
-            android:focusable="true"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <ImageView
-                android:id="@+id/talk_icon"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:duplicateParentState="true"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_mic"
-                android:tint="@color/talk_content" />
+            <ImageButton
+                android:id="@+id/volume_down"
+                android:layout_width="@dimen/volume_button_size"
+                android:layout_height="@dimen/volume_button_size"
+                android:background="@drawable/bg_round_button"
+                android:contentDescription="@string/volume_down"
+                android:src="@drawable/ic_remove"
+                android:tint="@color/round_button_content" />
 
-            <TextView
-                android:id="@+id/talk_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:duplicateParentState="true"
-                android:fontFamily="sans-serif-medium"
-                android:textColor="@color/talk_content"
-                android:textSize="13sp"
-                tools:text="@string/talk_hold" />
+            <LinearLayout
+                android:id="@+id/talk_button"
+                android:layout_width="@dimen/talk_button_size"
+                android:layout_height="@dimen/talk_button_size"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_talk_button"
+                android:clickable="true"
+                android:contentDescription="@string/talk_button_description"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/talk_icon"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:duplicateParentState="true"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_mic"
+                    android:tint="@color/talk_content" />
+
+                <TextView
+                    android:id="@+id/talk_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:duplicateParentState="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/talk_content"
+                    android:textSize="13sp"
+                    tools:text="@string/talk_hold" />
+
+                <TextView
+                    android:id="@+id/talk_volume"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.75"
+                    android:duplicateParentState="true"
+                    android:textColor="@color/talk_content"
+                    android:textSize="10sp"
+                    tools:text="Volume 7" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/volume_up"
+                android:layout_width="@dimen/volume_button_size"
+                android:layout_height="@dimen/volume_button_size"
+                android:background="@drawable/bg_round_button"
+                android:contentDescription="@string/volume_up"
+                android:src="@drawable/ic_add"
+                android:tint="@color/round_button_content" />
         </LinearLayout>
 
         <Button
             android:id="@+id/disconnect_button"
             style="@style/Talkie.Pill.Danger"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:layout_marginTop="8dp"
-            android:minWidth="88dp"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:minWidth="80dp"
             android:text="@string/disconnect" />
     </LinearLayout>
 </FrameLayout>

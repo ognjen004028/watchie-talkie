@@ -20,6 +20,9 @@
     <string name="talk_transmitting">Talking</string>
     <string name="talk_listening">Listening</string>
     <string name="disconnect">End</string>
+    <string name="talk_volume">Volume %1$d</string>
+    <string name="volume_down">Volume down</string>
+    <string name="volume_up">Volume up</string>
 
     <string name="error_service_stopped">Radio service stopped</string>
     <string name="error_permissions">Permissions are required for nearby audio</string>

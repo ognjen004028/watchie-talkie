@@ -9,17 +9,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.talkie.watch.WalkieTalkieEngine.Companion.STATUS_BLUETOOTH_SCANNING
+import dev.talkie.watch.WalkieTalkieEngine.Companion.MAX_VOLUME
 import dev.talkie.watch.WalkieTalkieEngine.Companion.STATUS_BUSY
 import dev.talkie.watch.WalkieTalkieEngine.Companion.STATUS_IDLE
 import dev.talkie.watch.WalkieTalkieEngine.Companion.STATUS_LINKED
@@ -67,6 +71,9 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     private lateinit var talkButton: View
     private lateinit var talkIcon: ImageView
     private lateinit var talkLabel: TextView
+    private lateinit var talkVolume: TextView
+    private lateinit var volumeDown: View
+    private lateinit var volumeUp: View
 
     private var service: WalkieTalkieService? = null
     private var bound = false
@@ -98,6 +105,8 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        // Talk audio plays on the call stream; let any system volume UI adjust that one.
+        volumeControlStream = AudioManager.STREAM_VOICE_CALL
         bindViews()
         status = discoveryStatus.text.toString()
         render()
@@ -106,12 +115,6 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     override fun onStart() {
         super.onStart()
         bindRadioService()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        // Lets the rotating bezel scroll the discovery list.
-        if (!linked) discoveryScreen.requestFocus()
     }
 
     override fun onPause() {
@@ -146,12 +149,17 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         talkButton = findViewById(R.id.talk_button)
         talkIcon = findViewById(R.id.talk_icon)
         talkLabel = findViewById(R.id.talk_label)
+        talkVolume = findViewById(R.id.talk_volume)
+        volumeDown = findViewById(R.id.volume_down)
+        volumeUp = findViewById(R.id.volume_up)
 
         findViewById<View>(R.id.wifi_button).setOnClickListener { runWithPermissions(RadioAction.WIFI) }
         findViewById<View>(R.id.bluetooth_button).setOnClickListener { runWithPermissions(RadioAction.BLUETOOTH) }
         findViewById<View>(R.id.stop_button).setOnClickListener { service?.disconnect() }
         findViewById<View>(R.id.disconnect_button).setOnClickListener { service?.disconnect() }
         talkButton.setOnTouchListener { view, event -> handleTalkTouch(view, event) }
+        volumeDown.setOnClickListener { changeVolume(-1) }
+        volumeUp.setOnClickListener { changeVolume(+1) }
     }
 
     private fun render() {
@@ -187,7 +195,36 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         show.alpha = 0f
         show.visibility = View.VISIBLE
         show.animate().alpha(1f).setDuration(SCREEN_FADE_MS).start()
-        if (!talk) discoveryScreen.requestFocus()
+    }
+
+    private fun changeVolume(delta: Int) {
+        service?.adjustVolume(delta)?.let(::showVolume)
+    }
+
+    private fun showVolume(level: Int) {
+        talkVolume.text = getString(R.string.talk_volume, level)
+        volumeDown.isEnabled = level > 0
+        volumeUp.isEnabled = level < MAX_VOLUME
+    }
+
+    /**
+     * Rotating bezel (Galaxy Watch Classic) or crown: changes volume on the talk screen and
+     * scrolls the list on the discovery screen, whichever view has focus.
+     */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.action != MotionEvent.ACTION_SCROLL || !event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+            return super.dispatchGenericMotionEvent(event)
+        }
+        // Clockwise rotation reports a negative scroll value.
+        val delta = -event.getAxisValue(MotionEvent.AXIS_SCROLL)
+        if (delta == 0f) return true
+        if (linked) {
+            changeVolume(if (delta > 0) 1 else -1)
+        } else {
+            val pixels = delta * ViewConfiguration.get(this).scaledVerticalScrollFactor
+            discoveryScreen.smoothScrollBy(0, Math.round(pixels))
+        }
+        return true
     }
 
     private fun showPeers(peers: List<NearbyPeer>) {
@@ -355,7 +392,7 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     override fun onConnectionChanged(connected: Boolean) {
         runOnUiThread {
             linked = connected
-            if (!connected) resetTalkButtonPress()
+            if (connected) service?.playbackVolume?.let(::showVolume) else resetTalkButtonPress()
             showScreen(talk = connected)
             render()
         }
