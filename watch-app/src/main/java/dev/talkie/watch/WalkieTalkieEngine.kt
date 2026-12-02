@@ -22,6 +22,8 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -75,8 +77,19 @@ internal class WalkieTalkieEngine(
         private const val FRAME_AUDIO = 2
         private const val MAX_FRAME_SIZE = 4096
 
-        private const val HEARTBEAT_INTERVAL_SECONDS = 5L
-        private const val HEARTBEAT_TIMEOUT_MS = 20_000L
+        // A dropped Bluetooth link already fails the socket; the ping catches a peer that hangs.
+        private const val HEARTBEAT_INTERVAL_SECONDS = 30L
+        private const val HEARTBEAT_TIMEOUT_MS = 75_000L
+
+        /** Keeps the CPU awake this long after link traffic, then lets the watch sleep. */
+        private const val ACTIVITY_WAKE_MS = 5_000L
+        /** Re-arm the wake lock at most this often; voice frames arrive every 20 ms. */
+        private const val ACTIVITY_WAKE_REFRESH_MS = 1_000L
+        /**
+         * Leave call audio mode once no audio has played for this long. Shorter than
+         * [ACTIVITY_WAKE_MS], so the watch is still awake to do it after the last voice frame.
+         */
+        private const val AUDIO_IDLE_MS = 4_000L
 
         private const val KEY_DEVICE_ID = "device_id"
     }
@@ -85,6 +98,13 @@ internal class WalkieTalkieEngine(
     private val preferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val audioSettings = AudioSettings(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val activityWakeLock = (appContext.getSystemService(Context.POWER_SERVICE) as PowerManager)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchTalkie:LinkActivity")
+        .apply { setReferenceCounted(false) }
+    @Volatile private var activityWakeArmedAt = 0L
+    private val audioModeLock = Any()
+    private var communicationAudioActive = false
+    private val leaveCommunicationAudio = Runnable { leaveCommunicationAudioIfIdle() }
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val localDeviceId = getOrCreateDeviceId()
     private val peers = ConcurrentHashMap<String, NearbyPeer>()
@@ -291,11 +311,11 @@ internal class WalkieTalkieEngine(
             wantsToTalk = false
         }
 
-        enterCommunicationAudio()
+        keepAwakeBriefly()
         quietly { bluetoothAdapter?.cancelDiscovery() }
         listener.onConnectionChanged(true)
         setStatus(STATUS_LINKED)
-        lastReceivedAt = System.currentTimeMillis()
+        lastReceivedAt = SystemClock.uptimeMillis()
         startHeartbeat()
         sendControl("hello", mapOf("id" to localDeviceId, "name" to readDeviceName()))
 
@@ -311,7 +331,8 @@ internal class WalkieTalkieEngine(
                 val frameType = stream.readUnsignedByte()
                 val payload = ByteArray(frameLength - 1)
                 stream.readFully(payload)
-                lastReceivedAt = System.currentTimeMillis()
+                lastReceivedAt = SystemClock.uptimeMillis()
+                keepAwakeBriefly()
                 when (frameType) {
                     FRAME_CONTROL -> handleControl(payload)
                     FRAME_AUDIO -> handleAudio(payload)
@@ -464,7 +485,10 @@ internal class WalkieTalkieEngine(
         remotePeerId = null
         connectedPeer = null
         releaseRadio()
-        restoreAudioMode()
+        mainHandler.removeCallbacks(leaveCommunicationAudio)
+        synchronized(audioModeLock) { restoreAudioMode() }
+        quietly { if (activityWakeLock.isHeld) activityWakeLock.release() }
+        activityWakeArmedAt = 0L
         listener.onConnectionChanged(false)
         setStatus(status)
         closing = false
@@ -477,7 +501,8 @@ internal class WalkieTalkieEngine(
         }.also { executor ->
             executor.scheduleAtFixedRate({
                 if (!isConnected || closing) return@scheduleAtFixedRate
-                if (System.currentTimeMillis() - lastReceivedAt > HEARTBEAT_TIMEOUT_MS) {
+                // Uptime stops while the watch sleeps, so a long doze is not mistaken for silence.
+                if (SystemClock.uptimeMillis() - lastReceivedAt > HEARTBEAT_TIMEOUT_MS) {
                     handleTransportLost("Connection to the other watch timed out")
                 } else {
                     sendControl("ping")
@@ -503,6 +528,7 @@ internal class WalkieTalkieEngine(
     private fun startCapture(): Boolean {
         if (capturing) return true
         if (!isConnected) return false
+        keepCommunicationAudio()
         val minimumBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimumBuffer <= 0) {
             setStatus("Microphone format is not supported")
@@ -573,6 +599,7 @@ internal class WalkieTalkieEngine(
     }
 
     private fun startPlayback(): Boolean {
+        keepCommunicationAudio()
         val track = ensureAudioTrack() ?: return false
         return try {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
@@ -621,8 +648,43 @@ internal class WalkieTalkieEngine(
         .build()
 
     /**
+     * Enters call audio mode for voice or a Morse beep and keeps it until audio has been idle for
+     * [AUDIO_IDLE_MS], so the audio hardware is not held in call mode between transmissions.
+     */
+    fun keepCommunicationAudio() {
+        if (!isConnected) return
+        synchronized(audioModeLock) {
+            if (!communicationAudioActive) {
+                enterCommunicationAudio()
+                communicationAudioActive = true
+            }
+        }
+        mainHandler.removeCallbacks(leaveCommunicationAudio)
+        mainHandler.postDelayed(leaveCommunicationAudio, AUDIO_IDLE_MS)
+    }
+
+    private fun leaveCommunicationAudioIfIdle() {
+        if (capturing || activeTalkerId != null) {
+            mainHandler.postDelayed(leaveCommunicationAudio, AUDIO_IDLE_MS)
+            return
+        }
+        synchronized(audioModeLock) { restoreAudioMode() }
+    }
+
+    /**
+     * Holds the CPU awake briefly after link traffic so the reply, playback or Morse timing can
+     * run; between messages the watch is free to sleep, and incoming Bluetooth data wakes it.
+     */
+    private fun keepAwakeBriefly() {
+        val now = SystemClock.uptimeMillis()
+        if (now - activityWakeArmedAt < ACTIVITY_WAKE_REFRESH_MS) return
+        activityWakeArmedAt = now
+        quietly { activityWakeLock.acquire(ACTIVITY_WAKE_MS) }
+    }
+
+    /**
      * Voice audio plays on the call stream, whose volume is separate from media volume and is
-     * often low. Max it out for the session (the in-app volume scales from there) and make sure
+     * often low. Max it out while audio plays (the in-app volume scales from there) and make sure
      * output goes to the speaker rather than an earpiece.
      */
     private fun enterCommunicationAudio() {
@@ -668,6 +730,7 @@ internal class WalkieTalkieEngine(
         }
         if (audioModeChanged) quietly { audioManager.mode = originalAudioMode }
         audioModeChanged = false
+        communicationAudioActive = false
     }
 
     // endregion

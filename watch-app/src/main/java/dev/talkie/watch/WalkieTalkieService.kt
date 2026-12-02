@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -54,7 +53,6 @@ class WalkieTalkieService : Service() {
     private val binder = LocalBinder()
     private var engine: WalkieTalkieEngine? = null
     private var uiListener: UiListener? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     private var foregroundStarted = false
     private lateinit var morse: MorseLink
 
@@ -81,7 +79,6 @@ class WalkieTalkieService : Service() {
         }
 
         override fun onConnectionChanged(connected: Boolean) {
-            if (connected) acquireWakeLock() else releaseWakeLock()
             uiListener?.onConnectionChanged(connected)
             autoConnectHandler.post {
                 if (!connected) morse.reset()
@@ -104,6 +101,7 @@ class WalkieTalkieService : Service() {
         morse = MorseLink(
             this,
             send = { signal -> engine?.sendMorse(signal) },
+            onBeep = { engine?.keepCommunicationAudio() },
             onChanged = { state -> uiListener?.onMorseChanged(state) }
         )
     }
@@ -123,7 +121,6 @@ class WalkieTalkieService : Service() {
         engine?.disconnect()
         engine = null
         morse.release()
-        releaseWakeLock()
         super.onDestroy()
     }
 
@@ -263,7 +260,6 @@ class WalkieTalkieService : Service() {
         val currentEngine = engine
         engine = null
         currentEngine?.disconnect()
-        releaseWakeLock()
         if (foregroundStarted) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             foregroundStarted = false
@@ -326,25 +322,5 @@ class WalkieTalkieService : Service() {
             setShowBadge(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
-
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchTalkie:AudioSession")
-            .apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-    }
-
-    private fun releaseWakeLock() {
-        try {
-            wakeLock?.takeIf { it.isHeld }?.release()
-        } catch (error: Exception) {
-            Log.w(TAG, "Wake lock release failed", error)
-        } finally {
-            wakeLock = null
-        }
     }
 }

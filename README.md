@@ -118,7 +118,8 @@ Tap the ☆ next to a watch in the **Nearby watches** list, or the ☆ to the le
 - This is a local, one-to-one prototype. It does not support group channels, contacts, call history, or Internet-range communication.
 - Bluetooth Classic range is roughly 10 m indoors and depends on walls and body position.
 - The audio codec, speaker routing, mic gain, half-duplex arbitration, screen-off behavior, and battery use still need more physical-device testing.
-- A microphone foreground service and partial wake lock are used for an active connection. This supports screen-off operation but increases battery use.
+- A connected-device and microphone foreground service keeps the link up with the screen off. To save battery the watch is otherwise allowed to sleep: incoming Bluetooth data wakes it, the app stays awake only a few seconds after link traffic, the watches ping each other every 30 seconds, and the audio is switched to call mode only while voice or a Morse beep plays.
+- Wireless debugging keeps the watch's Wi-Fi awake and costs noticeable battery; turn it off in Developer options when you are not installing builds.
 - The app currently uses a simple local device-ID tie-breaker for simultaneous talk requests. It is not an authentication mechanism.
 
 ## Project layout
