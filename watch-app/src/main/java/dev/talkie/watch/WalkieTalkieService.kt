@@ -29,6 +29,7 @@ class WalkieTalkieService : Service() {
         fun onPeersChanged(peers: List<NearbyPeer>)
         fun onConnectionChanged(connected: Boolean)
         fun onTrustedWatchChanged(trusted: TrustedWatch?, autoConnecting: Boolean)
+        fun onMorseChanged(state: MorseState)
     }
 
     inner class LocalBinder : Binder() {
@@ -55,6 +56,7 @@ class WalkieTalkieService : Service() {
     private var uiListener: UiListener? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var foregroundStarted = false
+    private lateinit var morse: MorseLink
 
     private val trustedStore by lazy { TrustedWatchStore(this) }
     private val autoConnectHandler = Handler(Looper.getMainLooper())
@@ -82,6 +84,7 @@ class WalkieTalkieService : Service() {
             if (connected) acquireWakeLock() else releaseWakeLock()
             uiListener?.onConnectionChanged(connected)
             autoConnectHandler.post {
+                if (!connected) morse.reset()
                 when {
                     connected -> stopAutoConnect()
                     // The link dropped by itself (a user disconnect clears the engine first): get it back.
@@ -91,11 +94,18 @@ class WalkieTalkieService : Service() {
         }
 
         override fun onPartnerStartedTalking() = buzzOnce()
+
+        override fun onMorseSignal(signal: MorseSignal) = morse.receive(signal)
     }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        morse = MorseLink(
+            this,
+            send = { signal -> engine?.sendMorse(signal) },
+            onChanged = { state -> uiListener?.onMorseChanged(state) }
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -112,6 +122,7 @@ class WalkieTalkieService : Service() {
         stopAutoConnect()
         engine?.disconnect()
         engine = null
+        morse.release()
         releaseWakeLock()
         super.onDestroy()
     }
@@ -122,6 +133,7 @@ class WalkieTalkieService : Service() {
         listener?.onStatusChanged(engine?.currentStatus ?: WalkieTalkieEngine.STATUS_IDLE)
         listener?.onPeersChanged(engine?.discoveredPeers() ?: emptyList())
         listener?.onTrustedWatchChanged(trustedWatch, isAutoConnecting)
+        listener?.onMorseChanged(morse.state)
     }
 
     val isRadioActive: Boolean
@@ -136,6 +148,18 @@ class WalkieTalkieService : Service() {
     fun setTalking(talking: Boolean) {
         engine?.setTalking(talking)
     }
+
+    // region Morse (main thread)
+
+    fun morseKeyDown() = morse.keyDown()
+
+    fun morseKeyUp(cancelled: Boolean) = morse.keyUp(cancelled)
+
+    fun morseTap(dash: Boolean) = morse.tap(dash)
+
+    fun clearMorse() = morse.clearText()
+
+    // endregion
 
     /** The watch on the other end of the current link, or null while unlinked. */
     val connectedPeer: NearbyPeer?

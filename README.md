@@ -18,6 +18,17 @@ Received voice plays on Android's call stream, which has its own volume separate
 
 When the other watch starts talking, your watch vibrates once, even with the screen off.
 
+## Morse
+
+Swipe right to left on the talk screen to open the Morse screen; swipe back (or press the back key) to return. Morse goes over the same Bluetooth link and works while the talk channel is idle.
+
+- **Free mode** (default): one round key. The other watch vibrates for as long as you hold it.
+- **Dot and dash buttons**: tap **•** for a short mark (120 ms) or **−** for a long one (360 ms).
+
+The other watch plays incoming Morse as vibration by default, whatever screen it is on. Turn on **Beep** (the speaker icon on the Morse screen, or in Settings) to also hear an 800 Hz tone, for incoming Morse and as a sidetone for your own keying. **Vibrate** can be turned off in Settings.
+
+Both watches decode the marks into letters: the top line shows what the other watch sends, the bottom line what you send, with the letter in progress in dots and dashes after the text. A letter ends after a short pause and a longer pause adds a space. In free mode the decoder adapts to your speed (a dash is roughly three times as long as a dot); with the buttons, pause about a second between letters. Letters, digits and common punctuation are recognized; anything else shows as `?`. The ✕ clears both lines.
+
 ## Settings
 
 Tap the gear (at the bottom of the discovery screen, or beside **End** on the talk screen) to open **Settings**:
@@ -25,7 +36,10 @@ Tap the gear (at the bottom of the discovery screen, or beside **End** on the ta
 - **Speaker volume**: the same 0–10 level as on the talk screen.
 - **Mic gain**: 0–10, where 5 sends your voice unchanged, lower levels soften it and higher levels boost it (up to 3.2×, with the same soft limiter). Raise it if the other watch hears you too quietly.
 
-Tap a card to highlight it, then turn the bezel to adjust it. Changes are saved at once and apply to a call in progress.
+- **Morse input**: free mode or dot and dash buttons.
+- **Morse vibrate** (on by default) and **Morse beep** (off by default): how this watch plays incoming Morse.
+
+Tap the volume or mic card to highlight it, then turn the bezel to adjust it; tap it again to let the bezel scroll the screen. Changes are saved at once and apply to a call in progress.
 
 ## Requirements
 

@@ -53,6 +53,26 @@
         <item name="android:textColor">@color/text_faint</item>
     </style>
 
+    <!-- Morse -->
+    <style name="Talkie.Text.Morse">
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">start</item>
+    </style>
+
+    <style name="Talkie.MorseButton">
+        <item name="android:layout_width">@dimen/morse_button_size</item>
+        <item name="android:layout_height">@dimen/morse_button_size</item>
+        <item name="android:background">@drawable/bg_talk_button</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">30sp</item>
+        <item name="android:textColor">@color/talk_content</item>
+    </style>
+
     <!-- Settings -->
     <style name="Talkie.SettingCard">
         <item name="android:layout_width">match_parent</item>
@@ -90,6 +110,13 @@
     <style name="Talkie.Text.SettingValue">
         <item name="android:layout_width">48dp</item>
         <item name="android:textSize">22sp</item>
+        <item name="android:textColor">@color/accent</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="Talkie.Text.SettingToggle">
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:textSize">14sp</item>
         <item name="android:textColor">@color/accent</item>
         <item name="android:fontFamily">sans-serif-medium</item>
     </style>

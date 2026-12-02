@@ -39,7 +39,29 @@
     <string name="settings_muted">Muted</string>
     <string name="settings_mic_down">Lower mic gain</string>
     <string name="settings_mic_up">Raise mic gain</string>
-    <string name="settings_hint">Tap a setting, then turn the bezel to adjust it. Changes apply right away, even mid-call.</string>
+    <string name="settings_hint">Tap volume or mic gain, then turn the bezel to adjust it. Tap it again to scroll with the bezel. Changes apply right away, even mid-call.</string>
+    <string name="settings_morse_header">MORSE</string>
+    <string name="settings_morse_mode">Input</string>
+    <string name="settings_morse_vibrate">Vibrate</string>
+    <string name="settings_morse_beep">Beep</string>
+    <string name="settings_morse_vibrate_detail">For incoming Morse</string>
+    <string name="settings_morse_beep_detail">Incoming Morse and your own keying</string>
+    <string name="settings_on">On</string>
+    <string name="settings_off">Off</string>
+    <string name="morse_mode_free">Free · hold the key</string>
+    <string name="morse_mode_buttons">Dot and dash buttons</string>
+
+    <string name="morse_key_symbol">•−</string>
+    <string name="morse_key_label">Hold</string>
+    <string name="morse_key_description">Morse key. Hold for as long as the mark should last.</string>
+    <string name="morse_dot_symbol">•</string>
+    <string name="morse_dash_symbol">−</string>
+    <string name="morse_dot_description">Send a dot</string>
+    <string name="morse_dash_description">Send a dash</string>
+    <string name="morse_beep">Beep</string>
+    <string name="morse_clear">Clear Morse text</string>
+    <string name="morse_received_hint">Their Morse shows here</string>
+    <string name="morse_sent_hint">Yours shows here</string>
 
     <string name="error_service_stopped">Radio service stopped</string>
     <string name="error_permissions">Permissions are required for nearby audio</string>

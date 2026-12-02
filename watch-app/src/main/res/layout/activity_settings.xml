@@ -97,5 +97,66 @@
             android:layout_marginTop="8dp"
             android:text="@string/settings_hint"
             android:textSize="10sp" />
+
+        <TextView
+            style="@style/Talkie.Text.Section"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:text="@string/settings_morse_header" />
+
+        <LinearLayout
+            android:id="@+id/morse_mode_card"
+            style="@style/Talkie.SettingCard"
+            android:layout_marginTop="6dp">
+
+            <TextView
+                style="@style/Talkie.Text.SettingLabel"
+                android:text="@string/settings_morse_mode" />
+
+            <TextView
+                android:id="@+id/morse_mode_value"
+                style="@style/Talkie.Text.SettingToggle"
+                tools:text="@string/morse_mode_free" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/morse_vibrate_card"
+            style="@style/Talkie.SettingCard"
+            android:layout_marginTop="6dp">
+
+            <TextView
+                style="@style/Talkie.Text.SettingLabel"
+                android:text="@string/settings_morse_vibrate" />
+
+            <TextView
+                android:id="@+id/morse_vibrate_value"
+                style="@style/Talkie.Text.SettingToggle"
+                tools:text="@string/settings_on" />
+
+            <TextView
+                style="@style/Talkie.Text.SettingDetail"
+                android:text="@string/settings_morse_vibrate_detail" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/morse_beep_card"
+            style="@style/Talkie.SettingCard"
+            android:layout_marginTop="6dp">
+
+            <TextView
+                style="@style/Talkie.Text.SettingLabel"
+                android:text="@string/settings_morse_beep" />
+
+            <TextView
+                android:id="@+id/morse_beep_value"
+                style="@style/Talkie.Text.SettingToggle"
+                tools:text="@string/settings_off" />
+
+            <TextView
+                style="@style/Talkie.Text.SettingDetail"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="@string/settings_morse_beep_detail" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

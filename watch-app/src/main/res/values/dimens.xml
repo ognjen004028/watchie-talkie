@@ -7,5 +7,6 @@
     <dimen name="talk_button_size">96dp</dimen>
     <dimen name="talk_icon_button_size">30dp</dimen>
     <dimen name="volume_button_size">34dp</dimen>
+    <dimen name="morse_button_size">76dp</dimen>
     <dimen name="talk_status_inset">6dp</dimen>
 </resources>

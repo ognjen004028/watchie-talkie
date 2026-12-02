@@ -13,6 +13,9 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -23,6 +26,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.abs
 import dev.talkie.watch.AudioSettings.Companion.MAX_LEVEL
 import dev.talkie.watch.WalkieTalkieEngine.Companion.STATUS_BUSY
 import dev.talkie.watch.WalkieTalkieEngine.Companion.STATUS_IDLE
@@ -39,7 +43,14 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         private const val DISCOVERABLE_SECONDS = 300
         private const val PRESSED_SCALE = 0.94f
         private const val SCREEN_FADE_MS = 150L
+        private const val SCREEN_SLIDE_MS = 200L
+        /** Talking starts this long after the press, so a swipe across the button does not key the radio. */
+        private const val TALK_ARM_DELAY_MS = 150L
+        /** Horizontal travel that counts as a swipe between the talk and Morse screens. */
+        private const val SWIPE_DISTANCE_DP = 40
     }
+
+    private enum class Screen { DISCOVERY, TALK, MORSE }
 
     private enum class RadioAction { FIND, MAKE_VISIBLE, AUTO_CONNECT }
 
@@ -78,7 +89,16 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     private lateinit var trustedName: TextView
     private lateinit var trustedDetail: TextView
     private lateinit var talkTrust: ImageButton
+    private lateinit var morseScreen: View
+    private lateinit var morseReceived: TextView
+    private lateinit var morseSent: TextView
+    private lateinit var morseKey: View
+    private lateinit var morseButtons: View
+    private lateinit var morseDot: View
+    private lateinit var morseDash: View
+    private lateinit var morseBeep: View
     private lateinit var audioSettings: AudioSettings
+    private lateinit var morseSettings: MorseSettings
 
     private var service: WalkieTalkieService? = null
     private var bound = false
@@ -93,6 +113,14 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
     private var autoConnecting = false
     /** Auto-connect starts by itself once per app launch, not on every screen wake. */
     private var autoStartChecked = false
+
+    private var screen = Screen.DISCOVERY
+    private var morseState = MorseState()
+    private var swipeStartX = 0f
+    private var swipeStartY = 0f
+    /** The current gesture was taken as a screen swipe; ignore the rest of it. */
+    private var swipeConsumed = false
+    private val startTalking = Runnable { service?.setTalking(true) }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -120,6 +148,7 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         // Talk audio plays on the call stream; let any system volume UI adjust that one.
         volumeControlStream = AudioManager.STREAM_VOICE_CALL
         audioSettings = AudioSettings(this)
+        morseSettings = MorseSettings(this)
         bindViews()
         status = discoveryStatus.text.toString()
         render()
@@ -132,14 +161,25 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
 
     override fun onResume() {
         super.onResume()
-        // The level may have changed on the settings screen.
+        // These may have changed on the settings screen.
         showVolume(audioSettings.speakerLevel)
+        renderMorse()
     }
 
     override fun onPause() {
+        talkButton.removeCallbacks(startTalking)
         service?.setTalking(false)
+        service?.morseKeyUp(cancelled = true)
         resetTalkButtonPress()
+        morseKey.isPressed = false
         super.onPause()
+    }
+
+    /** The watch's back key leaves the Morse screen before it leaves the app. */
+    @Deprecated("Still how the back key arrives without the predictive-back opt-in")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (screen == Screen.MORSE) showScreen(Screen.TALK) else super.onBackPressed()
     }
 
     override fun onStop() {
@@ -175,6 +215,14 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         trustedName = findViewById(R.id.trusted_name)
         trustedDetail = findViewById(R.id.trusted_detail)
         talkTrust = findViewById(R.id.talk_trust)
+        morseScreen = findViewById(R.id.morse_screen)
+        morseReceived = findViewById(R.id.morse_received)
+        morseSent = findViewById(R.id.morse_sent)
+        morseKey = findViewById(R.id.morse_key)
+        morseButtons = findViewById(R.id.morse_buttons)
+        morseDot = findViewById(R.id.morse_dot)
+        morseDash = findViewById(R.id.morse_dash)
+        morseBeep = findViewById(R.id.morse_beep)
 
         findViewById<View>(R.id.find_button).setOnClickListener { runWithPermissions(RadioAction.FIND) }
         findViewById<View>(R.id.visible_button).setOnClickListener { runWithPermissions(RadioAction.MAKE_VISIBLE) }
@@ -188,6 +236,15 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         volumeUp.setOnClickListener { changeVolume(+1) }
         trustedCard.setOnClickListener { runWithPermissions(RadioAction.AUTO_CONNECT) }
         findViewById<View>(R.id.forget_trusted).setOnClickListener { service?.forgetTrustedWatch() }
+
+        morseKey.setOnTouchListener { view, event -> handleMorseKeyTouch(view, event) }
+        morseDot.setOnClickListener { tapMorse(it, dash = false) }
+        morseDash.setOnClickListener { tapMorse(it, dash = true) }
+        morseBeep.setOnClickListener {
+            morseSettings.beep = !morseSettings.beep
+            renderMorse()
+        }
+        findViewById<View>(R.id.morse_clear).setOnClickListener { service?.clearMorse() }
     }
 
     private fun render() {
@@ -246,13 +303,78 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         startActivity(Intent(this, SettingsActivity::class.java))
     }
 
-    private fun showScreen(talk: Boolean) {
-        val (show, hide) = if (talk) talkScreen to discoveryScreen else discoveryScreen to talkScreen
-        if (show.visibility == View.VISIBLE) return
-        hide.visibility = View.GONE
-        show.alpha = 0f
-        show.visibility = View.VISIBLE
-        show.animate().alpha(1f).setDuration(SCREEN_FADE_MS).start()
+    private fun screenView(target: Screen): View = when (target) {
+        Screen.DISCOVERY -> discoveryScreen
+        Screen.TALK -> talkScreen
+        Screen.MORSE -> morseScreen
+    }
+
+    /** Talk and Morse slide sideways, like the swipe between them; other changes fade. */
+    private fun showScreen(target: Screen) {
+        if (target == screen) return
+        val previous = screen
+        screen = target
+        val show = screenView(target)
+        val hide = screenView(previous)
+        hide.animate().cancel()
+        show.animate().cancel()
+        val sliding = setOf(previous, target) == setOf(Screen.TALK, Screen.MORSE)
+        if (sliding) {
+            val width = window.decorView.width.toFloat()
+            val direction = if (target == Screen.MORSE) 1 else -1
+            show.translationX = width * direction
+            show.alpha = 1f
+            show.visibility = View.VISIBLE
+            show.animate().translationX(0f).setDuration(SCREEN_SLIDE_MS).start()
+            hide.animate().translationX(-width * direction).setDuration(SCREEN_SLIDE_MS)
+                .withEndAction {
+                    hide.visibility = View.GONE
+                    hide.translationX = 0f
+                }
+                .start()
+        } else {
+            hide.visibility = View.GONE
+            hide.translationX = 0f
+            show.translationX = 0f
+            show.alpha = 0f
+            show.visibility = View.VISIBLE
+            show.animate().alpha(1f).setDuration(SCREEN_FADE_MS).start()
+        }
+    }
+
+    /**
+     * A horizontal swipe moves between the talk screen (swipe right to left) and the Morse screen
+     * (left to right). Once a swipe is recognised, the press it started is cancelled.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (screen == Screen.DISCOVERY) return super.dispatchTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swipeStartX = event.x
+                swipeStartY = event.y
+                swipeConsumed = false
+            }
+            MotionEvent.ACTION_MOVE -> if (!swipeConsumed) {
+                val dx = event.x - swipeStartX
+                val dy = event.y - swipeStartY
+                val horizontal = abs(dx) >= SWIPE_DISTANCE_DP * resources.displayMetrics.density && abs(dx) > abs(dy) * 1.5f
+                val target = when {
+                    !horizontal -> null
+                    dx < 0 && screen == Screen.TALK -> Screen.MORSE
+                    dx > 0 && screen == Screen.MORSE -> Screen.TALK
+                    else -> null
+                }
+                if (target != null) {
+                    swipeConsumed = true
+                    val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    showScreen(target)
+                    return true
+                }
+            }
+        }
+        return if (swipeConsumed) true else super.dispatchTouchEvent(event)
     }
 
     private fun changeVolume(delta: Int) {
@@ -314,14 +436,67 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
                 view.isPressed = true
                 view.animate().scaleX(PRESSED_SCALE).scaleY(PRESSED_SCALE).setDuration(80).start()
                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                service?.setTalking(true)
+                view.postDelayed(startTalking, TALK_ARM_DELAY_MS)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                view.removeCallbacks(startTalking)
                 resetTalkButtonPress()
                 service?.setTalking(false)
             }
         }
         return true
+    }
+
+    private fun handleMorseKeyTouch(view: View, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                view.isPressed = true
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                service?.morseKeyDown()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                view.isPressed = false
+                service?.morseKeyUp(cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL)
+            }
+        }
+        return true
+    }
+
+    private fun tapMorse(view: View, dash: Boolean) {
+        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        service?.morseTap(dash)
+    }
+
+    private fun renderMorse() {
+        val buttons = morseSettings.mode == MorseSettings.Mode.BUTTONS
+        morseKey.visibility = if (buttons) View.GONE else View.VISIBLE
+        morseButtons.visibility = if (buttons) View.VISIBLE else View.GONE
+        morseBeep.isActivated = morseSettings.beep
+        // The key turns blue, like the talk button, while the other watch is keying.
+        morseKey.isSelected = morseState.receiving
+        morseDot.isSelected = morseState.receiving
+        morseDash.isSelected = morseState.receiving
+        showMorseLine(morseReceived, morseState.receivedText, morseState.receivedPattern, R.string.morse_received_hint)
+        showMorseLine(morseSent, morseState.sentText, morseState.sentPattern, R.string.morse_sent_hint)
+    }
+
+    /** Decoded text, then the letter still being keyed in a dimmer color. */
+    private fun showMorseLine(view: TextView, text: String, pattern: String, hint: Int) {
+        if (text.isEmpty() && pattern.isEmpty()) {
+            view.text = getString(hint)
+            view.alpha = 0.5f
+            return
+        }
+        view.alpha = 1f
+        val symbols = pattern.replace('.', '•').replace('-', '−')
+        view.text = SpannableStringBuilder(text).apply {
+            if (symbols.isNotEmpty()) {
+                if (isNotEmpty() && !endsWith(" ")) append(' ')
+                val start = length
+                append(symbols)
+                setSpan(ForegroundColorSpan(getColor(R.color.text_muted)), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
     }
 
     private fun resetTalkButtonPress() {
@@ -466,11 +641,24 @@ class MainActivity : Activity(), WalkieTalkieService.UiListener {
         }
     }
 
+    override fun onMorseChanged(state: MorseState) {
+        runOnUiThread {
+            morseState = state
+            renderMorse()
+        }
+    }
+
     override fun onConnectionChanged(connected: Boolean) {
         runOnUiThread {
             linked = connected
             if (connected) showVolume(audioSettings.speakerLevel) else resetTalkButtonPress()
-            showScreen(talk = connected)
+            showScreen(
+                when {
+                    !connected -> Screen.DISCOVERY
+                    screen == Screen.MORSE -> Screen.MORSE
+                    else -> Screen.TALK
+                }
+            )
             render()
         }
     }

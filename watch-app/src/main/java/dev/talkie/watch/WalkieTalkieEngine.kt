@@ -46,6 +46,9 @@ internal class WalkieTalkieEngine(
 
         /** The other watch was just granted the channel. Called on the main thread. */
         fun onPartnerStartedTalking()
+
+        /** The other watch keyed Morse. Called on the main thread. */
+        fun onMorseSignal(signal: MorseSignal)
     }
 
     companion object {
@@ -252,6 +255,11 @@ internal class WalkieTalkieEngine(
         }
     }
 
+    fun sendMorse(signal: MorseSignal) {
+        if (!isConnected || closing) return
+        sendControl(MorseSignal.MESSAGE_TYPE, signal.toJsonFields())
+    }
+
     fun disconnect() {
         if (closing) return
         endSession(STATUS_IDLE) {
@@ -351,6 +359,9 @@ internal class WalkieTalkieEngine(
                     setStatus(STATUS_READY)
                 }
             }
+            MorseSignal.MESSAGE_TYPE -> MorseSignal.fromJson(message)?.let { signal ->
+                mainHandler.post { listener.onMorseSignal(signal) }
+            }
             "ping" -> sendControl("pong")
             "pong", "cancel" -> Unit
         }
@@ -412,7 +423,7 @@ internal class WalkieTalkieEngine(
         }
     }
 
-    private fun sendControl(type: String, extra: Map<String, String> = emptyMap()) {
+    private fun sendControl(type: String, extra: Map<String, Any> = emptyMap()) {
         val message = JSONObject().put("type", type)
         extra.forEach { (key, value) -> message.put(key, value) }
         sendFrame(FRAME_CONTROL, message.toString().toByteArray(Charsets.UTF_8))
