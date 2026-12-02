@@ -290,11 +290,8 @@ internal class MorseTone {
     }
 }
 
-/**
- * Plays marks as vibration and/or a beep, as set in [MorseSettings]. [onBeep] runs before each
- * beep so the link can switch the audio to call mode, where the beep is loud and on the speaker.
- */
-internal class MorseOutput(context: Context, private val onBeep: () -> Unit) {
+/** Plays marks as vibration and/or a beep, as set in [MorseSettings]. */
+internal class MorseOutput(context: Context) {
     private companion object {
         /** Shorter buzzes are hard to feel. */
         const val MIN_VIBRATION_MS = 40L
@@ -347,7 +344,6 @@ internal class MorseOutput(context: Context, private val onBeep: () -> Unit) {
 
     private fun startTone() {
         handler.removeCallbacks(stopTone)
-        onBeep()
         tone.start()
     }
 
@@ -383,7 +379,6 @@ internal class MorseOutput(context: Context, private val onBeep: () -> Unit) {
 internal class MorseLink(
     context: Context,
     private val send: (MorseSignal) -> Unit,
-    onBeep: () -> Unit,
     private val onChanged: (MorseState) -> Unit
 ) {
     private companion object {
@@ -401,7 +396,7 @@ internal class MorseLink(
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private val output = MorseOutput(context, onBeep)
+    private val output = MorseOutput(context)
     private val sent = MorseDecoder(handler) { publish() }
     private val received = MorseDecoder(handler, RECEIVED_GAP_ALLOWANCE_MS) { publish() }
 

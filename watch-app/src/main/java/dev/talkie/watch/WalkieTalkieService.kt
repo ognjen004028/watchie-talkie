@@ -101,7 +101,6 @@ class WalkieTalkieService : Service() {
         morse = MorseLink(
             this,
             send = { signal -> engine?.sendMorse(signal) },
-            onBeep = { engine?.keepCommunicationAudio() },
             onChanged = { state -> uiListener?.onMorseChanged(state) }
         )
     }

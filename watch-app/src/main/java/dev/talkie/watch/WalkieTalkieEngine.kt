@@ -85,11 +85,6 @@ internal class WalkieTalkieEngine(
         private const val ACTIVITY_WAKE_MS = 5_000L
         /** Re-arm the wake lock at most this often; voice frames arrive every 20 ms. */
         private const val ACTIVITY_WAKE_REFRESH_MS = 1_000L
-        /**
-         * Leave call audio mode once no audio has played for this long. Shorter than
-         * [ACTIVITY_WAKE_MS], so the watch is still awake to do it after the last voice frame.
-         */
-        private const val AUDIO_IDLE_MS = 4_000L
 
         private const val KEY_DEVICE_ID = "device_id"
     }
@@ -102,9 +97,6 @@ internal class WalkieTalkieEngine(
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchTalkie:LinkActivity")
         .apply { setReferenceCounted(false) }
     @Volatile private var activityWakeArmedAt = 0L
-    private val audioModeLock = Any()
-    private var communicationAudioActive = false
-    private val leaveCommunicationAudio = Runnable { leaveCommunicationAudioIfIdle() }
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val localDeviceId = getOrCreateDeviceId()
     private val peers = ConcurrentHashMap<String, NearbyPeer>()
@@ -311,6 +303,7 @@ internal class WalkieTalkieEngine(
             wantsToTalk = false
         }
 
+        enterCommunicationAudio()
         keepAwakeBriefly()
         quietly { bluetoothAdapter?.cancelDiscovery() }
         listener.onConnectionChanged(true)
@@ -485,8 +478,7 @@ internal class WalkieTalkieEngine(
         remotePeerId = null
         connectedPeer = null
         releaseRadio()
-        mainHandler.removeCallbacks(leaveCommunicationAudio)
-        synchronized(audioModeLock) { restoreAudioMode() }
+        restoreAudioMode()
         quietly { if (activityWakeLock.isHeld) activityWakeLock.release() }
         activityWakeArmedAt = 0L
         listener.onConnectionChanged(false)
@@ -528,7 +520,6 @@ internal class WalkieTalkieEngine(
     private fun startCapture(): Boolean {
         if (capturing) return true
         if (!isConnected) return false
-        keepCommunicationAudio()
         val minimumBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimumBuffer <= 0) {
             setStatus("Microphone format is not supported")
@@ -599,7 +590,6 @@ internal class WalkieTalkieEngine(
     }
 
     private fun startPlayback(): Boolean {
-        keepCommunicationAudio()
         val track = ensureAudioTrack() ?: return false
         return try {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
@@ -648,30 +638,6 @@ internal class WalkieTalkieEngine(
         .build()
 
     /**
-     * Enters call audio mode for voice or a Morse beep and keeps it until audio has been idle for
-     * [AUDIO_IDLE_MS], so the audio hardware is not held in call mode between transmissions.
-     */
-    fun keepCommunicationAudio() {
-        if (!isConnected) return
-        synchronized(audioModeLock) {
-            if (!communicationAudioActive) {
-                enterCommunicationAudio()
-                communicationAudioActive = true
-            }
-        }
-        mainHandler.removeCallbacks(leaveCommunicationAudio)
-        mainHandler.postDelayed(leaveCommunicationAudio, AUDIO_IDLE_MS)
-    }
-
-    private fun leaveCommunicationAudioIfIdle() {
-        if (capturing || activeTalkerId != null) {
-            mainHandler.postDelayed(leaveCommunicationAudio, AUDIO_IDLE_MS)
-            return
-        }
-        synchronized(audioModeLock) { restoreAudioMode() }
-    }
-
-    /**
      * Holds the CPU awake briefly after link traffic so the reply, playback or Morse timing can
      * run; between messages the watch is free to sleep, and incoming Bluetooth data wakes it.
      */
@@ -684,8 +650,9 @@ internal class WalkieTalkieEngine(
 
     /**
      * Voice audio plays on the call stream, whose volume is separate from media volume and is
-     * often low. Max it out while audio plays (the in-app volume scales from there) and make sure
-     * output goes to the speaker rather than an earpiece.
+     * often low. Max it out for the whole connection (the in-app volume scales from there) and make
+     * sure output goes to the speaker rather than an earpiece. Staying in call mode between
+     * transmissions avoids clipping the first words while the audio route switches.
      */
     private fun enterCommunicationAudio() {
         try {
@@ -730,7 +697,6 @@ internal class WalkieTalkieEngine(
         }
         if (audioModeChanged) quietly { audioManager.mode = originalAudioMode }
         audioModeChanged = false
-        communicationAudioActive = false
     }
 
     // endregion
